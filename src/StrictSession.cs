@@ -205,8 +205,8 @@ internal sealed class StrictSession:IDisposable {
    case "select":return Select();
    case "verify-dom":VerifyDom();return new {certificateMatchedAndSelected=true};
    case "login":Login();return new {loginSuccess=login};
-   case "neis":OpenSystem("나이스","gwe.neis.go.kr","/jsp/main.jsp","4세대 나이스 시스템");return new {neisSuccess=neis};
-   case "kedu":OpenSystem("K-에듀파인","klef.gwe.go.kr","/keris_ui/main.do","K-에듀파인");return new {keduSuccess=kedu};
+   case "neis":OpenSystem("나이스",(EducationOffices.All.SingleOrDefault(x=>x.Host==PortalConfig.Current.Host)??EducationOffices.Find("gwe")).NeisHost,"/jsp/main.jsp","4세대 나이스 시스템");return new {neisSuccess=neis};
+   case "kedu":OpenSystem("K-에듀파인",(EducationOffices.All.SingleOrDefault(x=>x.Host==PortalConfig.Current.Host)??EducationOffices.Find("gwe")).KeduHost,"/keris_ui/main.do","K-에듀파인");return new {keduSuccess=kedu};
    case "finish":Stage("FINAL");state=login&&neis&&kedu?"success":"incomplete";Save();return new {completeBackgroundSuccess=state=="success"};
    default:throw new SafeFailure("알 수 없는 검사 명령입니다.");
   }

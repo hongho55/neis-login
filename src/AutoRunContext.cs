@@ -41,11 +41,12 @@ internal sealed class AutoRunTiming {
 
 internal sealed class AutoRunContext:ApplicationContext {
  readonly Settings settings;readonly AutoRunServices services;readonly Control dispatcher=new Control{Visible=false};
- readonly AutoRunTiming timing;NotifyIcon tray;Icon trayIcon;ContextMenuStrip menu;ToolStripMenuItem progress,stopItem,settingsItem;StopHotkeyWindow hotkey;WorkProgressWindow workProgress;
+ readonly AutoRunTiming timing;NotifyIcon tray;Icon trayIcon;ContextMenuStrip menu;ToolStripMenuItem progress,stopItem,settingsItem,startItem;StopHotkeyWindow hotkey;WorkProgressWindow workProgress;
  bool running,settingsRequested,disposed,started,resourcesReleased;string lastProgress="자동 실행 준비 중";
  internal bool Running {get{return running;}}
  internal bool ResourcesReleased {get{return resourcesReleased;}}
  internal bool HasMainWindow {get{return MainForm!=null;}}
+ internal bool Resident {get{return started&&!running&&!resourcesReleased&&!disposed&&tray!=null;}}
  internal AutoRunContext(Settings s):this(s,new AutoRunServices()){}
  internal AutoRunContext(Settings s,AutoRunServices implementation){
   settings=s;services=implementation;timing=new AutoRunTiming(services.Record);
@@ -62,16 +63,24 @@ internal sealed class AutoRunContext:ApplicationContext {
    };
    stopItem=new ToolStripMenuItem("중단",null,(o,a)=>RequestStop());
    settingsItem=new ToolStripMenuItem("설정 열기",null,(o,a)=>RequestSettings());
-   menu.Items.AddRange(new ToolStripItem[]{progress,new ToolStripSeparator(),stopItem,settingsItem,new ToolStripMenuItem("진단 파일 만들기",null,(o,a)=>DiagnosticsAction.ShowFromMenu())});
+   startItem=new ToolStripMenuItem("업무 시작",null,(o,a)=>RequestStart()){Enabled=false};
+   menu.Items.AddRange(new ToolStripItem[]{progress,new ToolStripSeparator(),startItem,new ToolStripMenuItem("도우미 열기",null,(o,a)=>RequestOpen()),stopItem,settingsItem,new ToolStripMenuItem("진단 파일 만들기",null,(o,a)=>DiagnosticsAction.ShowFromMenu()),new ToolStripMenuItem("종료",null,(o,a)=>{if(!running)ExitThread();else RequestStop();})});
    trayIcon=AppVisuals.CreateIcon();tray=new NotifyIcon{Icon=trayIcon,Text="업무 시작 도우미 · 자동 실행 준비",ContextMenuStrip=menu,Visible=services.TrayVisible};
    AppVisuals.OpenMenuOnClick(tray,menu);tray.DoubleClick+=(o,a)=>RequestSettings();hotkey=new StopHotkeyWindow(RequestStop);
    RunTrace.Record(TraceEvent.TRAY_READY);
    if(!settings.AutoRunAtLogon){RunTrace.Record(TraceEvent.AUTO_MANUAL_WAIT);Present("프로그램만 열었습니다. 업무 시작을 직접 눌러 주세요.",false);return;}
+   RequestStart();
+  }catch(Exception ex){RunTrace.Record(TraceEvent.ERROR,failure:ex);Present(Describe(ex),false);}
+ }
+ internal void RequestStart(){
+  if(running||disposed||resourcesReleased)return;
+  try{
    RunTrace.Record(TraceEvent.AUTO_PREFLIGHT_BEGIN);string reason=services.Validate(settings);
    if(reason!=null){RunTrace.Record(TraceEvent.AUTO_PREFLIGHT_REJECTED);Present(reason,false);return;}
    RunTrace.Record(TraceEvent.AUTO_PREFLIGHT_ACCEPTED);
    Portal.Report=message=>Post(()=>UpdateProgress(message));Portal.Milestone=timing.Mark;
    Portal.BeginOperation();running=true;RunTrace.Record(TraceEvent.AUTO_WORK_START);
+   startItem.Enabled=false;stopItem.Enabled=true;settingsRequested=false;
    if(services.ProgressVisible){workProgress=new WorkProgressWindow(RequestStop);workProgress.Show();Native.PointerNoticeVisibility=workProgress.SetPointerNoticeVisible;Native.SecurityObservationArea=workProgress.MoveOutsideObservation;}
    UpdateProgress("업무용 Edge를 열고 있어요.");
    ThreadPool.QueueUserWorkItem(_=>{
@@ -92,16 +101,20 @@ internal sealed class AutoRunContext:ApplicationContext {
   UpdateProgress(submitted?"제출 시작 후 중단 요청 · 이미 시작한 제출은 취소할 수 없음":"중단 요청 · 새 제출은 시작하지 않음");
  }
  internal void RequestSettings(){
-  if(disposed||resourcesReleased)return;RunTrace.Record(TraceEvent.SETTINGS_REQUESTED);settingsRequested=true;if(settingsItem!=null)settingsItem.Enabled=false;RequestStop();
+  if(disposed||resourcesReleased)return;if(!running){Present("설정을 확인해 주세요.",true);return;}RunTrace.Record(TraceEvent.SETTINGS_REQUESTED);settingsRequested=true;if(settingsItem!=null)settingsItem.Enabled=false;RequestStop();
   UpdateProgress("작업 정리 후 설정 화면을 엽니다 · 자동 재시도 없음");
  }
+ internal void RequestOpen(){if(!running)Present("트레이에서 언제든 업무 시작을 다시 실행할 수 있어요.",false);else RequestSettings();}
  void Complete(bool success,Exception failure){
   running=false;RunTrace.Record(success&&failure==null&&!Portal.Cancelled?TraceEvent.AUTO_WORK_SUCCESS:TraceEvent.AUTO_WORK_STOPPED,failure:failure);if(disposed)return;
   if(settingsRequested){services.Record("AUTO_SETTINGS_REQUESTED");Present("자동 작업을 정리했습니다. 이미 시작한 제출은 취소할 수 없습니다. 필요한 설정을 확인해 주세요.",true);return;}
   if(failure!=null||!success||Portal.Cancelled){services.Record("AUTO_STOPPED");Present(failure==null?"자동 작업을 중단했습니다. 자동으로 다시 제출하지 않습니다.":Describe(failure),false);return;}
   services.Record("AUTO_SUCCESS");
   if(services.LogFailed()){Present("업무 시작은 완료됐지만 진단 기록 저장을 확인해 주세요. 로그인은 다시 실행하지 않습니다.",false);return;}
-  ReleaseAutomation();ExitThread();
+  Native.PointerNoticeVisibility=visible=>{};Native.SecurityObservationArea=area=>{};
+  if(workProgress!=null){workProgress.Finish();workProgress=null;}
+  stopItem.Enabled=false;startItem.Enabled=true;
+  UpdateProgress("업무 시작 완료 · 트레이에서 다시 실행할 수 있어요.");
  }
  static string Describe(Exception error){return error is SafeFailure?error.Message:"자동 실행을 중단했습니다. 오류 유형: "+error.GetType().Name+" · 자동으로 재시도하지 않습니다.";}
  void Present(string message,bool openSettings){

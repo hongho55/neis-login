@@ -14,6 +14,7 @@ internal static class StartupPreferencesTests {
     watched=(NotifyIcon)typeof(MainWindow).GetField("tray",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(form);visible=watched!=null&&watched.Visible;watched.Disposed+=(a,b)=>disposed++;
     var menu=watched.ContextMenuStrip;controls=menu.Items.OfType<ToolStripMenuItem>().Any(x=>x.Text=="설정 열기")&&menu.Items.OfType<ToolStripMenuItem>().Any(x=>x.Text=="중단"&&!x.Enabled);
     typeof(NotifyIcon).GetMethod("OnMouseClick",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(watched,new object[]{new MouseEventArgs(MouseButtons.Left,1,0,0,0)});menuOpened=menu.Visible;menu.Close();form.Close();
+    controls=controls&&!form.Visible&&!form.IsDisposed;form.ExitResident();
    }));return form;
   }};
   using(context=new AutoRunContext(new Settings(),services))using(var timeout=new Timer{Interval=5000}){timeout.Tick+=(o,e)=>{timedOut=true;context.ExitThread();};timeout.Start();Application.Run(context);}

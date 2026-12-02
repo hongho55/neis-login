@@ -115,7 +115,7 @@ internal static class Vault {
  internal static void Save(string target,string user,SecureString secret) {
   if(secret.Length==0||secret.Length>256)throw new SafeFailure("암호 길이를 확인해 주세요.");
   IntPtr p=Marshal.SecureStringToCoTaskMemUnicode(secret);
-  try {CREDENTIAL c=new CREDENTIAL{Type=1,TargetName=target,UserName=user,Comment="강원 업무 시작 도우미: 현재 Windows 사용자 전용",CredentialBlob=p,CredentialBlobSize=(uint)secret.Length*2,Persist=2};
+  try {CREDENTIAL c=new CREDENTIAL{Type=1,TargetName=target,UserName=user,Comment="업무 시작 도우미: 현재 Windows 사용자 전용",CredentialBlob=p,CredentialBlobSize=(uint)secret.Length*2,Persist=2};
    if(!Write(ref c,0))throw new SafeFailure("Windows 자격 증명 저장이 허용되지 않거나 실패했습니다. 정책을 변경하지 않고 중단합니다.");
   } finally {Marshal.ZeroFreeCoTaskMemUnicode(p);}
  }

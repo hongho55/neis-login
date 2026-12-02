@@ -26,7 +26,7 @@ internal static class QuietModeTests {
   internal Guide(){ShowInTaskbar=false;FormBorderStyle=FormBorderStyle.None;Opacity=0;StartPosition=FormStartPosition.Manual;Location=new Point(-32000,-32000);Shown+=(o,e)=>BeginInvoke((Action)(()=>Close()));}
  }
  sealed class Result {
-  internal int Work,Forms,Fatal;internal bool TimedOut,Released,SettingsOpened,WorkerDone,HasMainDuringWork;
+  internal int Work,Forms,Fatal;internal bool TimedOut,Released,SettingsOpened,WorkerDone,HasMainDuringWork,ResidentAfterSuccess;
   internal string Notice="";internal readonly List<string> Records=new List<string>();
  }
  [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr hwnd);
@@ -41,7 +41,7 @@ internal static class QuietModeTests {
    CreateMain=(s,message,open)=>{result.Forms++;result.Notice=message;result.SettingsOpened=open;if(factoryFails)throw new InvalidOperationException("injected guide failure");return new Guide();}
   };
   using(context=new AutoRunContext(settings,services))using(var timer=new System.Windows.Forms.Timer{Interval=10})using(var timeout=new System.Windows.Forms.Timer{Interval=5000}){
-   timer.Tick+=(o,e)=>{if(tick!=null)tick(context,result);};
+   timer.Tick+=(o,e)=>{if(tick!=null)tick(context,result);if(context.Resident&&result.Records.Contains("AUTO_SUCCESS")){result.ResidentAfterSuccess=true;context.ExitThread();}};
    timeout.Tick+=(o,e)=>{result.TimedOut=true;timeout.Stop();context.RequestStop();if(!context.Running)context.ExitThread();};
    timer.Start();timeout.Start();Application.Run(context);timer.Stop();timeout.Stop();result.Released=context.ResourcesReleased;
   }
@@ -69,8 +69,12 @@ internal static class QuietModeTests {
 
   var success=Execute(Ready(),s=>null,(s,r)=>{Portal.Milestone("EDGE_READY");Portal.Report("TEST_PROGRESS");Portal.Milestone("CERTIFICATE_READY");Portal.Milestone("LOGIN_COMPLETE");return true;});
   check(success.Work==1&&success.Forms==0&&!success.HasMainDuringWork,"quiet/success starts exactly one worker and no main form");
-  check(success.Released&&success.WorkerDone&&success.Records.Contains("AUTO_SUCCESS"),"quiet/success exits message loop after work and releases resources");
+  check(success.ResidentAfterSuccess&&success.Released&&success.WorkerDone&&success.Records.Contains("AUTO_SUCCESS"),"quiet/success stays resident until explicit exit then releases resources");
   check(!success.Records.Contains("AUTO_GUIDANCE_OPENED"),"quiet/success never requests guidance window");
+  bool restarted=false;var repeated=Execute(Ready(),s=>null,(s,r)=>true,(ctx,r)=>{
+   if(ctx.Resident&&r.Work==1&&!restarted){restarted=true;ctx.RequestStart();ctx.RequestStart();}
+  });
+  check(restarted&&repeated.Work==2&&repeated.ResidentAfterSuccess,"quiet/resident tray starts a second explicit run and blocks overlapping requests");
   var timing=success.Records.Where(x=>x.StartsWith("TIMING_")).ToArray();
   check(timing.Length==4&&timing.All(x=>Regex.IsMatch(x,"^TIMING_(HELPER_START|EDGE_READY|CERTIFICATE_READY|LOGIN_COMPLETE) elapsed_ms=[0-9]+$")),"quiet/four timing stages contain only names and elapsed times");
   var stageList=new List<string>();var clock=new AutoRunTiming(stageList.Add);clock.Mark("EDGE_READY");clock.Mark("EDGE_READY");
@@ -81,13 +85,13 @@ internal static class QuietModeTests {
    if(ctx.Running&&!observedTray){watchedTray=(NotifyIcon)typeof(AutoRunContext).GetField("tray",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(ctx);if(watchedTray!=null){observedTray=watchedTray.Visible;watchedTray.Disposed+=(o,e)=>trayDisposed++;Volatile.Write(ref releaseTrayWork,true);}}
   },false,false,true);
   check(observedTray&&trayResult.Forms==0,"quiet/real tray icon is visible while running without main form");
-  check(trayResult.Released&&trayDisposed==1&&!watchedTray.Visible,"quiet/real tray icon disposed once on successful exit");
+  check(trayResult.ResidentAfterSuccess&&trayResult.Released&&trayDisposed==1&&!watchedTray.Visible,"quiet/success retains resident tray until explicit exit disposes it once");
   bool releaseProgress=false,progressVisible=false;int progressDisposed=0;
   var progressResult=Execute(Ready(),s=>null,(s,r)=>{while(!Volatile.Read(ref releaseProgress)&&!Portal.Cancelled)Thread.Sleep(2);return true;},(ctx,r)=>{
    if(ctx.Running&&!progressVisible){var notice=(WorkProgressWindow)typeof(AutoRunContext).GetField("workProgress",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(ctx);if(notice!=null){progressVisible=notice.Visible;notice.Disposed+=(o,e)=>progressDisposed++;Volatile.Write(ref releaseProgress,true);}}
   },false,false,false,true);
   check(progressVisible&&progressResult.Forms==0&&progressResult.Work==1,"presentation/automatic run shows one notice while keeping the settings main window closed");
-  check(progressResult.Released&&progressDisposed==1,"presentation/automatic success disposes the notice exactly once without leaving a resident window");
+  check(progressResult.ResidentAfterSuccess&&progressResult.Released&&progressDisposed==1,"presentation/automatic success disposes the progress notice and keeps resident tray");
 
   var missing=Execute(new Settings(),s=>AutoRunEligibility.Check(s,()=>{throw new Exception("must not read credentials");}),(s,r)=>true);
   check(missing.Forms==1&&missing.Work==0&&missing.Notice.Contains("설정"),"quiet/incomplete setup opens guidance without work");

@@ -22,6 +22,7 @@ internal static partial class Portal {
  static readonly OperationSafety operation=new OperationSafety();
  internal static bool Cancelled {get{return operation.Cancelled;}}
  internal static void BeginOperation(){operation.Begin();securityGate=null;}
+ internal static void ResetTarget(){workWindow=IntPtr.Zero;workProcess=0;workProfile=null;workPortalTabKey=null;launch.Reset();securityGate=null;}
  internal static bool RequestStop(){return operation.RequestStop();}
  internal static void Input(Action persistPending,Action input){operation.Input(persistPending,input);}
  internal static void SubmitOnce(Action dispatch){operation.Submit(dispatch);}

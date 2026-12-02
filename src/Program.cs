@@ -13,6 +13,8 @@ using System.Runtime.InteropServices;
 
 internal sealed class Settings {
  public string Profile="Default",CertUser="",CertExpiry="",CertIssuer="";
+ public string OfficeCode="";
+ public System.Collections.Generic.Dictionary<string,OfficeRegistration> OfficeRegistrations=new System.Collections.Generic.Dictionary<string,OfficeRegistration>();
  public bool OpenNeis=true,OpenKedu=true,StartAtLogon=false,Verified=false,PendingAttempt=false;
  public bool AutoRunAtLogon=true;
  public string CertMedia=CertificateStorage.HardDisk,CertDrive="";
@@ -20,7 +22,7 @@ internal sealed class Settings {
  public static string Root {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"TeacherWorkStart");}}
  public static string FilePath {get{return Path.Combine(Root,"settings.json");}}
   [ScriptIgnore] public string Target {get{using(var hash=SHA256.Create()){
-  var b=hash.ComputeHash(Encoding.UTF8.GetBytes(Portal.Origin+"\n"+CertUser+"\n"+CertExpiry+"\n"+CertIssuer));
+  var b=hash.ComputeHash(Encoding.UTF8.GetBytes(EducationOffices.Origin(this)+"\n"+CertUser+"\n"+CertExpiry+"\n"+CertIssuer));
   return "TeacherWorkStart/gwe/"+BitConverter.ToString(b).Replace("-","");
  }
  }}
@@ -63,7 +65,7 @@ internal static class AppState {
   // Desktop shortcut is optional; never overwrite another target or a reparse point.
   try{string desktop=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"업무 시작 도우미.lnk");
    if(!InstallFiles.CanWriteShortcut(desktop,target))return target;
-   ShortcutFile.Write(desktop,target,"","강원 업무 시작 도우미");
+   ShortcutFile.Write(desktop,target,"","업무 시작 도우미");
   }catch{}return target;
  }
 }
@@ -87,7 +89,7 @@ internal sealed class RegisterDialog:Form {
   MaximizeBox=false;
   MinimizeBox=false;
   Font=new System.Drawing.Font("맑은 고딕",10);
-  Controls.Add(new Label{Text="인증서를 확인했어요. 본인 이름·만료일·발급자를 확인하세요.\n강원 업무포털에서 사용할 암호를 아래 두 칸에 입력해 주세요.",Left=22,Top=18,Width=560,Height=55});
+  Controls.Add(new Label{Text="인증서를 확인했어요. 본인 이름·만료일·발급자를 확인하세요.\n선택한 업무포털에서 사용할 암호를 아래 두 칸에 입력해 주세요.",Left=22,Top=18,Width=560,Height=55});
   Controls.Add(new Label{Text="저장 위치: "+location.Display,Left=22,Top=78,Width=555,Height=26,ForeColor=System.Drawing.Color.FromArgb(31,91,163)});
   certificates.SetBounds(22,110,555,32);
   certificates.DropDownStyle=ComboBoxStyle.DropDownList;
@@ -112,7 +114,7 @@ internal sealed class RegisterDialog:Form {
   validateLocation();validateCertificate(cert);
   using(var a=first.SecurePassword)using(var b=second.SecurePassword){if(a.Length==0||!Vault.Equal(a,b))throw new SafeFailure("암호 두 칸의 입력이 일치하는지 확인해 주세요.");
    string oldTarget=settings.Target;string oldUser=settings.CertUser;
-   var candidate=new Settings{CertUser=cert.User,CertExpiry=cert.Expiry,CertIssuer=cert.Issuer};
+   var candidate=new Settings{OfficeCode=settings.OfficeCode,CertUser=cert.User,CertExpiry=cert.Expiry,CertIssuer=cert.Issuer};
    CertificateRegistration.Commit(settings,cert,location,()=>{validateLocation();validateCertificate(cert);},settings.Save,()=>Vault.Save(candidate.Target,cert.User,a));
    if(oldUser!=""&&oldTarget!=settings.Target)try{Vault.Remove(oldTarget);}catch(SafeFailure){AppState.Record("OLD_CREDENTIAL_CLEANUP_INCOMPLETE");}
   }
@@ -127,11 +129,12 @@ internal sealed class MainWindow:Form {
  readonly Label status=new Label(),cert=new Label(),guideTitle=new Label(),guideText=new Label(),progress=new Label(),startupNote=new Label();
  readonly CheckBox neis=new CheckBox(),kedu=new CheckBox();
  readonly Button next=new Button(),back=new Button(),setup=new Button(),options=new Button(),stop=new Button();
- NotifyIcon tray;ContextMenuStrip trayMenu;ToolStripMenuItem trayProgress,trayStop,traySettings,trayExit;System.Drawing.Icon trayIcon;
+ readonly ComboBox officeChoice=new ComboBox();readonly Label officeAddress=new Label();bool selectingOffice,exitRequested;
+ NotifyIcon tray;ContextMenuStrip trayMenu;ToolStripMenuItem trayProgress,trayStop,traySettings,trayExit,trayStart;System.Drawing.Icon trayIcon;
  readonly Panel guide=new Panel();readonly Label hotkeyNote=new Label();bool busy,restoringSelection;string lastStatus="";SetupStep step;StopHotkeyWindow stopHotkey;WorkProgressWindow workProgress;
  internal MainWindow(Settings s,Action saveSelection=null){
   settings=s;persistSelection=saveSelection??s.Save;step=s.CertUser==""||!Vault.Exists(s.Target)?SetupStep.Welcome:(s.Verified?SetupStep.Ready:SetupStep.Registered);
-  Text="강원 업무 시작 도우미 · Edge 전용";ClientSize=new System.Drawing.Size(660,645);StartPosition=FormStartPosition.CenterScreen;
+  Text="업무 시작 도우미 · Edge 전용";ClientSize=new System.Drawing.Size(660,645);StartPosition=FormStartPosition.CenterScreen;
   Font=new System.Drawing.Font("맑은 고딕",10);FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;BackColor=System.Drawing.Color.White;
   Controls.Add(new Label{Text="업무 시작 도우미",Left=24,Top=21,Width=600,Height=34,Font=new System.Drawing.Font("맑은 고딕",17,System.Drawing.FontStyle.Bold)});
   Controls.Add(new Label{Text="한 번 등록하면, 업무포털 로그인과 시스템 열기를 함께 진행해요.",Left=25,Top=62,Width=600,Height=26,ForeColor=System.Drawing.Color.DimGray});
@@ -174,9 +177,24 @@ internal sealed class MainWindow:Form {
   stop.Text="중단";stop.SetBounds(485,506,150,32);stop.Click+=(o,e)=>RequestStop();Controls.Add(stop);
   status.SetBounds(25,550,610,55);status.ForeColor=System.Drawing.Color.FromArgb(55,65,81);Controls.Add(status);
   hotkeyNote.SetBounds(25,611,610,28);hotkeyNote.ForeColor=System.Drawing.Color.DimGray;Controls.Add(hotkeyNote);
+  // Keep the last office visible in the main workflow, including first-time setup.
+  foreach(Control control in Controls)if(control.Top>=104)control.Top+=42;
+  ClientSize=new System.Drawing.Size(660,687);
+  Controls.Add(new Label{Text="교육청",Left=27,Top=99,Width=70,Height=27});
+  officeChoice.SetBounds(100,95,240,30);officeChoice.DropDownStyle=ComboBoxStyle.DropDownList;
+  foreach(var office in EducationOffices.All)officeChoice.Items.Add(office);
+  var currentOffice=EducationOffices.All.FirstOrDefault(x=>x.Host==new Uri(EducationOffices.Origin(settings)).Host);
+  if(currentOffice!=null)officeChoice.SelectedItem=currentOffice;
+  else {officeChoice.Items.Add("기존 설정 주소");officeChoice.SelectedIndex=officeChoice.Items.Count-1;}
+  officeAddress.SetBounds(352,99,280,28);officeAddress.Text=EducationOffices.Origin(settings);
+  Controls.Add(officeChoice);Controls.Add(officeAddress);
+  officeChoice.SelectedIndexChanged+=(o,e)=>ChangeOffice();
   RefreshCertificate();UpdateGuide();
   Portal.Report=msg=>{if(!IsDisposed)BeginInvoke((Action)(()=>SetStatus(msg)));};
-  FormClosing+=(o,e)=>{if(busy){RequestStop();e.Cancel=true;}};
+  FormClosing+=(o,e)=>{
+   if(busy&&e.CloseReason==CloseReason.UserClosing){RequestStop();e.Cancel=true;return;}
+   if(!exitRequested&&tray!=null&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}
+  };
   Shown+=(o,e)=>CreateTray();
   neis.CheckedChanged+=(o,e)=>SaveSelection();kedu.CheckedChanged+=(o,e)=>SaveSelection();
   SetStatus("");
@@ -195,14 +213,29 @@ internal sealed class MainWindow:Form {
    ShowHelper();
    OpenPreferences();
   });
-  trayExit=new ToolStripMenuItem("종료",null,(o,e)=>Close());
-  trayMenu.Items.AddRange(new ToolStripItem[]{trayProgress,new ToolStripSeparator(),new ToolStripMenuItem("도우미 열기",null,(o,e)=>ShowHelper()),trayStop,traySettings,new ToolStripMenuItem("진단 파일 만들기",null,(o,e)=>DiagnosticsAction.ShowFromMenu()),trayExit});
+  trayExit=new ToolStripMenuItem("종료",null,(o,e)=>ExitResident());
+  trayStart=new ToolStripMenuItem("업무 시작",null,(o,e)=>{if(!busy)Start(false);});
+  trayMenu.Items.AddRange(new ToolStripItem[]{trayProgress,new ToolStripSeparator(),trayStart,new ToolStripMenuItem("도우미 열기",null,(o,e)=>ShowHelper()),trayStop,traySettings,new ToolStripMenuItem("진단 파일 만들기",null,(o,e)=>DiagnosticsAction.ShowFromMenu()),trayExit});
   tray=new NotifyIcon{Icon=trayIcon,Text="업무 시작 도우미 · 시작 대기",ContextMenuStrip=trayMenu,Visible=true};
   AppVisuals.OpenMenuOnClick(tray,trayMenu);
   tray.DoubleClick+=(o,e)=>ShowHelper();
   UpdateTray();
  }
  void ShowHelper(){Show();WindowState=FormWindowState.Normal;Activate();}
+ internal void ExitResident(){if(busy){RequestStop();return;}exitRequested=true;Close();}
+ void ChangeOffice(){
+  if(selectingOffice||busy)return;var office=officeChoice.SelectedItem as EducationOffice;if(office==null)return;
+  try{
+   EducationOffices.Select(settings,office.Code,persistSelection);
+   Portal.ResetTarget();
+   step=settings.CertUser==""?SetupStep.Welcome:(settings.Verified?SetupStep.Ready:SetupStep.Registered);
+   officeAddress.Text=EducationOffices.Origin(settings);RefreshCertificate();UpdateGuide();
+   SetStatus(office.Name+" 선택을 저장했어요. 다음 실행에도 같은 업무포털을 사용합니다.");
+  }catch(Exception){
+   selectingOffice=true;try{officeChoice.SelectedItem=EducationOffices.All.FirstOrDefault(x=>x.Host==new Uri(EducationOffices.Origin(settings)).Host);}finally{selectingOffice=false;}
+   SetStatus("교육청 선택을 저장하지 못했습니다. 이전 주소와 등록 정보를 유지합니다.");
+  }
+ }
   void UpdateTray(){
   if(tray==null)return;
   string message=String.IsNullOrEmpty(lastStatus)?"업무 시작 대기":lastStatus;
@@ -210,6 +243,7 @@ internal sealed class MainWindow:Form {
   string hint="업무 시작 도우미 · "+message;
   tray.Text=hint.Length>63?hint.Substring(0,63):hint;
   trayStop.Enabled=busy;
+  trayStart.Enabled=!busy;
   traySettings.Enabled=!busy;
   trayExit.Enabled=!busy;
  }
@@ -291,7 +325,7 @@ internal sealed class MainWindow:Form {
   settings.StartAtLogon=Autostart.IsRegistered;settings.Save();AppState.Record(enabled?"FAST_STARTUP_ENABLED_BY_USER":"STARTUP_REMOVED_BY_USER");RefreshCertificate();
  }
  void CaptureSettings(){SelectionPreferences.Save(settings,neis.Checked,kedu.Checked,persistSelection);}
- void SetBusy(bool value){busy=value;foreach(var b in new[]{next,back,setup,options})b.Enabled=!value;neis.Enabled=kedu.Enabled=!value;UpdateTray();}
+ void SetBusy(bool value){busy=value;foreach(var b in new[]{next,back,setup,options})b.Enabled=!value;officeChoice.Enabled=!value;neis.Enabled=kedu.Enabled=!value;UpdateTray();}
  void FinishProgress(){Native.PointerNoticeVisibility=visible=>{};Native.SecurityObservationArea=area=>{};if(workProgress!=null){workProgress.Finish();workProgress=null;}}
   void Work(Action action,Action completed=null,bool showProgress=false){
   if(busy)return;
@@ -384,7 +418,7 @@ internal sealed class MainWindow:Form {
    }
    },()=>{
    step=settings.Verified?SetupStep.Ready:SetupStep.Registered;
-   UpdateGuide();
+   UpdateGuide();Hide();
   },true);
  }
  void ShowSettings(){
@@ -549,7 +583,7 @@ internal static class Program {
      return 0;
     }
    }
-    RunTrace.Record(TraceEvent.SETTINGS_LOAD_BEGIN);var settings=Settings.Load();RunTrace.Record(TraceEvent.SETTINGS_LOADED);
+    RunTrace.Record(TraceEvent.SETTINGS_LOAD_BEGIN);var settings=Settings.Load();EducationOffices.Apply(settings);RunTrace.Record(TraceEvent.SETTINGS_LOADED);
     if(args.Length==2&&args[0]=="--storage-state-existing"){
      Portal.BeginOperation();Portal.BindProbeWindow(settings,Int64.Parse(args[1]));
      File.WriteAllText(Path.Combine(Settings.Root,"storage-state.json"),new JavaScriptSerializer().Serialize(Portal.StorageViewFacts(Portal.Locate(settings.Profile))),new UTF8Encoding(false));
