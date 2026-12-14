@@ -104,10 +104,10 @@ internal static class LogonTaskPolicy {
    doc.SelectNodes("/t:Task/t:Actions/*",ns).Count==1&&String.Equals(Value(doc,ns,"Actions/t:Exec/t:Command"),executable,StringComparison.OrdinalIgnoreCase)&&(Value(doc,ns,"Actions/t:Exec/t:Arguments")=="--auto"||Value(doc,ns,"Actions/t:Exec/t:Arguments")=="--auto --early");
   }catch(XmlException){return false;}
  }
- internal static string WithDelay(string xml,bool early){
+ internal static string WithEarlyStart(string xml){
   var doc=Parse(xml);var ns=Names(doc);var trigger=doc.SelectSingleNode("/t:Task/t:Triggers/t:LogonTrigger",ns);var delay=trigger.SelectSingleNode("t:Delay",ns);
-  if(delay==null){delay=doc.CreateElement("Delay",Namespace);trigger.AppendChild(delay);}delay.InnerText=early?"PT0S":Delay;
-  doc.SelectSingleNode("/t:Task/t:Actions/t:Exec/t:Arguments",ns).InnerText=early?"--auto --early":"--auto";
+  if(delay==null){delay=doc.CreateElement("Delay",Namespace);trigger.AppendChild(delay);}delay.InnerText="PT0S";
+  doc.SelectSingleNode("/t:Task/t:Actions/t:Exec/t:Arguments",ns).InnerText="--auto --early";
   return doc.OuterXml;
  }
  internal static bool Valid(string xml,string sid,string executable,bool allowImmediate=false,bool early=false){
@@ -173,34 +173,33 @@ internal sealed class FastStartupController {
  bool Recognized(LogonTaskRecord task){return Valid(task,true)||Valid(task,false,true);}
  internal bool IsFast {get{var task=Checked();return Recognized(task)&&task.Enabled;}}
  internal bool IsEarly {get{var task=Checked();return Valid(task,false,true)&&task.Enabled;}}
- internal bool NeedsDelayUpdate {get{var task=Checked();return Valid(task,true)&&!Valid(task);}}
  internal bool HasTask {get{return tasks.Read()!=null;}}
- void UpdateDelay(LogonTaskRecord original,bool early){
+ void UpgradeRegistration(LogonTaskRecord original){
   bool wasEarly=Valid(original,false,true),wasStandard=Valid(original);
   try{
-   tasks.Update(LogonTaskPolicy.WithDelay(original.Xml,early));var updated=Checked();
-   if(!Valid(updated,false,early)||updated.Enabled!=original.Enabled)throw new SafeFailure("예약 작업의 실행 방식을 확인하지 못했습니다.");
+   tasks.Update(LogonTaskPolicy.WithEarlyStart(original.Xml));var updated=Checked();
+   if(!Valid(updated,false,true)||updated.Enabled!=original.Enabled)throw new SafeFailure("예약 작업의 실행 방식을 확인하지 못했습니다.");
   }catch(Exception){
    try{tasks.Update(original.Xml);var restored=Checked();if(!Recognized(restored)||Valid(restored,false,true)!=wasEarly||Valid(restored)!=wasStandard||restored.Enabled!=original.Enabled)throw new InvalidOperationException();}
    catch(Exception){throw new SafeFailure("시작 방식 적용과 원래 예약 작업 복원을 확인하지 못했습니다. 추가 등록하지 않았으니 예약 작업 상태를 확인해 주세요.");}
    throw new SafeFailure("시작 방식을 적용하지 못해 원래 예약 작업으로 복원했습니다. 권한을 올리거나 자동 재시도하지 않습니다.");
   }
  }
- internal void Enable(bool early=false){
+ internal void Enable(){
   if(legacy())throw new SafeFailure("이전 Run 등록이 남아 있어 전환하지 않았습니다. 기존 자동 시작 등록 상태를 먼저 확인해 주세요.");
   startup.Preflight();var original=Checked();if(original!=null&&!Recognized(original))throw new SafeFailure("기존 예약 작업 설정이 바뀌어 덮어쓰지 않았습니다. 등록 상태를 확인해 주세요.");
-  if(original!=null&&!Valid(original,false,early)){
-   UpdateDelay(original,early);original=Checked();
-   if(!Valid(original,false,early))throw new SafeFailure("예약 작업 변경 결과를 확인할 수 없습니다.");
+  if(original!=null&&!Valid(original,false,true)){
+   UpgradeRegistration(original);original=Checked();
+   if(!Valid(original,false,true))throw new SafeFailure("예약 작업 변경 결과를 확인할 수 없습니다.");
   }
   if(original!=null&&original.Enabled&&!startup.Exists)return;
   bool created=original==null,suspended=false;
   try{
-   if(created)tasks.CreateDisabled(LogonTaskPolicy.Build(sid,exe,early));
+   if(created)tasks.CreateDisabled(LogonTaskPolicy.Build(sid,exe,true));
    var staged=Checked();
-   if(!Valid(staged,false,early)||(created&&staged.Enabled))throw new SafeFailure("예약 작업의 사용자·권한·실행 설정을 확인하지 못했습니다. 단계: "+(staged==null?"작업 조회 실패":("설정 검증="+Valid(staged,false,early)+", 활성="+staged.Enabled)));
+   if(!Valid(staged,false,true)||(created&&staged.Enabled))throw new SafeFailure("예약 작업의 사용자·권한·실행 설정을 확인하지 못했습니다. 단계: "+(staged==null?"작업 조회 실패":("설정 검증="+Valid(staged,false,true)+", 활성="+staged.Enabled)));
    suspended=startup.Suspend();tasks.Enable(true);
-   var enabled=Checked();if(!Valid(enabled,false,early)||!enabled.Enabled||startup.Exists)throw new SafeFailure("자동 시작 전환 결과를 확인하지 못했습니다.");
+   var enabled=Checked();if(!Valid(enabled,false,true)||!enabled.Enabled||startup.Exists)throw new SafeFailure("자동 시작 전환 결과를 확인하지 못했습니다.");
   }catch(Exception failure){
     try{
     var task=Checked();

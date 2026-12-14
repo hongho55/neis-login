@@ -36,7 +36,7 @@ internal static class FastStartupTests {
   var source=Source(root,exe);var store=new Store();var controller=Controller(store,source,exe);
   store.Created=()=>{if(!File.Exists(active)||store.Task.Enabled)throw new Exception("staging order");};
   controller.Enable();
-  check(controller.IsFast&&!File.Exists(active)&&File.Exists(backup)&&Convert.ToBase64String(File.ReadAllBytes(backup))==Convert.ToBase64String(original),"fast/stage disabled task then preserve exact Startup bytes and enable only scheduler");
+  check(controller.IsFast&&controller.IsEarly&&!File.Exists(active)&&File.Exists(backup)&&Convert.ToBase64String(File.ReadAllBytes(backup))==Convert.ToBase64String(original),"fast/stage disabled task then preserve exact Startup bytes and enable only scheduler");
   int calls=store.Calls.Count;controller.Enable();check(store.Calls.Count==calls,"fast/repeated enable is idempotent");
   controller.Remove();source.Restore();check(store.Task==null&&File.Exists(active)&&Convert.ToBase64String(File.ReadAllBytes(active))==Convert.ToBase64String(original),"fast/internal failure-recovery backup preserves exact original bytes");
   controller.Enable();controller.Remove();check(store.Task==null&&!File.Exists(active)&&File.Exists(backup),"fast/off removes both active modes but retains backup");
@@ -62,8 +62,8 @@ internal static class FastStartupTests {
   string clean=Path.Combine(root,"new-user");Directory.CreateDirectory(clean);var noPrior=Source(clean,exe);var noTask=new Store();var newUser=Controller(noTask,noPrior,exe);newUser.Enable();newUser.Remove();
   check(!File.Exists(Path.Combine(clean,"startup.lnk"))&&noTask.Task==null&&typeof(FastStartupController).GetMethod("Restore",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)==null,"fast/user-facing classic Startup restore removed without creating legacy links");
   string immediate=xml.Replace("<Delay>PT10S</Delay>","<Delay>PT0S</Delay>"),omitted=immediate.Replace("<Delay>PT0S</Delay>","");
-  check(xml.Contains("<Delay>PT10S</Delay>")&&!LogonTaskPolicy.Valid(immediate,Sid,exe)&&LogonTaskPolicy.Valid(immediate,Sid,exe,true)&&LogonTaskPolicy.Valid(omitted,Sid,exe,true),"delay/new tasks require ten seconds and old zero or omitted delay is accepted only for migration");
-  foreach(string prior in new[]{immediate,omitted}){var old=new Store{Task=new LogonTaskRecord{Xml=prior,Enabled=true}};var upgrade=Controller(old,noPrior,exe);bool recognized=upgrade.IsFast&&upgrade.NeedsDelayUpdate;upgrade.Enable();check(recognized&&!upgrade.NeedsDelayUpdate&&upgrade.IsFast&&old.Calls.Count==1&&old.Calls[0]=="UPDATE"&&LogonTaskPolicy.Valid(old.Task.Xml,Sid,exe),"delay/owned immediate task updated in place without disabling deleting or creating Startup");int unchanged=old.Calls.Count;upgrade.Enable();check(old.Calls.Count==unchanged,"delay/repeated ten-second enable is idempotent");}
+  check(xml.Contains("<Delay>PT10S</Delay>")&&!LogonTaskPolicy.Valid(immediate,Sid,exe)&&LogonTaskPolicy.Valid(immediate,Sid,exe,true)&&LogonTaskPolicy.Valid(omitted,Sid,exe,true),"delay/legacy timing variants are recognized for migration");
+  foreach(string prior in new[]{immediate,omitted}){var old=new Store{Task=new LogonTaskRecord{Xml=prior,Enabled=true}};var upgrade=Controller(old,noPrior,exe);bool recognized=upgrade.IsFast&&!upgrade.IsEarly;upgrade.Enable();check(recognized&&upgrade.IsEarly&&upgrade.IsFast&&old.Calls.Count==1&&old.Calls[0]=="UPDATE"&&LogonTaskPolicy.Valid(old.Task.Xml,Sid,exe,false,true),"delay/owned immediate task updated in place without disabling deleting or creating Startup");int unchanged=old.Calls.Count;upgrade.Enable();check(old.Calls.Count==unchanged,"delay/repeated Edge-first enable is idempotent");}
   var disabled=new Store{Task=new LogonTaskRecord{Xml=immediate,Enabled=false}};Controller(disabled,noPrior,exe).Enable();check(disabled.Task.Enabled&&disabled.Calls.Count==2&&disabled.Calls[0]=="UPDATE"&&disabled.Calls[1]=="ENABLE","delay/disabled owned task migrates before explicit enable");
   foreach(bool corrupt in new[]{false,true}){var failing=new Store{Task=new LogonTaskRecord{Xml=immediate,Enabled=true},RejectUpdateOnce=!corrupt,CorruptUpdateOnce=corrupt};check(Refuses(()=>Controller(failing,noPrior,exe).Enable())&&failing.Task.Xml==immediate&&failing.Task.Enabled&&failing.Calls.Count==2&&!File.Exists(Path.Combine(clean,"startup.lnk")),"delay/update failure or invalid readback restores original task without alternate startup registration");}
   var earlyXml=LogonTaskPolicy.Build(Sid,exe,true);
@@ -71,12 +71,11 @@ internal static class FastStartupTests {
   check(!LogonTaskPolicy.Valid(earlyXml.Replace("PT0S","PT30S"),Sid,exe,true,true)&&!LogonTaskPolicy.Owned(earlyXml.Replace("--early","--other"),Sid,exe),"delay/unknown early delay and arguments are rejected");
   var earlyStore=new Store{Task=new LogonTaskRecord{Xml=xml,Enabled=true}};
   var early=Controller(earlyStore,noPrior,exe);
-  early.Enable(true);early.Enable(true);
+  early.Enable();early.Enable();
   check(early.IsFast&&early.IsEarly&&earlyStore.Calls.Count==1&&earlyStore.Calls[0]=="UPDATE","delay/explicit early registration upgrades once without a second task");
-  early.Enable(false);
-  check(early.IsFast&&!early.IsEarly&&LogonTaskPolicy.Valid(earlyStore.Task.Xml,Sid,exe),"delay/explicit ten second registration restores classic timing");
+  check(earlyStore.Task.Xml.Contains("<Arguments>--auto --early</Arguments>")&&!earlyStore.Task.Xml.Contains("PT10S"),"delay/no scheduler delay is added to the application guard");
   var broken=new Store{Task=new LogonTaskRecord{Xml=xml,Enabled=true},CorruptUpdateOnce=true};
-  check(Refuses(()=>Controller(broken,noPrior,exe).Enable(true))&&broken.Task.Xml==xml&&broken.Task.Enabled,"delay/early verification failure rolls back to the exact original task");
+  check(Refuses(()=>Controller(broken,noPrior,exe).Enable())&&broken.Task.Xml==xml&&broken.Task.Enabled,"delay/early verification failure rolls back to the exact original task");
   var custom=new Store{Task=new LogonTaskRecord{Xml=xml.Replace("PT10S","PT30S"),Enabled=true}};check(Refuses(()=>Controller(custom,noPrior,exe).Enable())&&custom.Calls.Count==0,"delay/custom nonzero delay is never overwritten as legacy");
   using(var form=new MainWindow(new Settings(),()=>{})){
    int buttons=0,restore=0,modes=0;foreach(Control control in form.Controls){if(control is Button&&(control.Text.Contains("자동 시작")||control.Text=="10초 지연 적용"))buttons++;if(control.Text.Contains("기존 방식"))restore++;if(control is ComboBox&&control.AccessibleName=="자동 시작 후 동작")modes++;}

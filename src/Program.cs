@@ -312,17 +312,16 @@ internal sealed class MainWindow:Form {
    try{
    var c=Autostart.Controller;
    if(c.IsEarly)return settings.AutoRunAtLogon?"자동 시작 켜짐 · Edge 먼저 열기 · 10초 이후 준비되면 인증":"자동 시작 켜짐 · 로그온 직후 트레이에서 대기";
-   if(c.NeedsDelayUpdate)return "기존 자동 시작이 켜짐 · Edge 먼저 열기 설정을 눌러 전환해 주세요.";
-   if(c.IsFast)return c.IsEarly?(settings.AutoRunAtLogon?"자동 시작 켜짐 · Edge 먼저 열기 · 10초 후 인증":"자동 시작 켜짐 · 로그온 직후 트레이에서 대기"):"기존 자동 시작이 켜짐 · Edge 먼저 열기 설정을 눌러 전환해 주세요.";
+   if(c.IsFast)return settings.AutoRunAtLogon?"기존 자동 시작 켜짐 · 설정에서 Edge 먼저 열기를 눌러 전환하세요.":"기존 자동 시작 켜짐 · 설정에서 도우미 바로 열기를 눌러 전환하세요.";
    if(c.HasTask||StartupRegistration.HasEntry)return "확인이 필요한 시작 항목이 있어요. 자동 시작 설정을 확인하세요.";
    return "자동 시작 꺼짐 · 필요하면 설정에서 켜 주세요.";
    }catch(Exception){
    return "자동 시작 상태를 확인하지 못했어요. 설정을 확인해 주세요.";
   }
  }
- void ChangeStartup(bool enabled,bool early=false){if(busy)return;
+ void ChangeStartup(bool enabled){if(busy)return;
   AppState.Install();var controller=Autostart.Controller;
-  if(enabled)controller.Enable(early);else controller.Remove();
+  if(enabled)controller.Enable();else controller.Remove();
   settings.StartAtLogon=Autostart.IsRegistered;settings.Save();AppState.Record(enabled?"FAST_STARTUP_ENABLED_BY_USER":"STARTUP_REMOVED_BY_USER");RefreshCertificate();
  }
  void CaptureSettings(){SelectionPreferences.Save(settings,neis.Checked,kedu.Checked,persistSelection);}
@@ -432,7 +431,7 @@ internal sealed class MainWindow:Form {
     MinimizeBox=false,
     Font=Font
     }){
-   var startup=new StartupOptions(settings,()=>{persistSelection();RefreshCertificate();},enabled=>ChangeStartup(enabled),DescribeStartup,()=>ChangeStartup(true,true)){Left=20,Top=20};dialog.Controls.Add(startup);
+   var startup=new StartupOptions(settings,()=>{persistSelection();RefreshCertificate();},ChangeStartup,DescribeStartup){Left=20,Top=20};dialog.Controls.Add(startup);
    dialog.Controls.Add(new Label{Text="Edge 프로필 · 여러 프로필을 쓰는 경우에만 변경하세요.",Left=20,Top=270,Width=550});
    var profiles=new ComboBox{Left=20,Top=302,Width=550,DropDownStyle=ComboBoxStyle.DropDownList};profiles.Items.Add("Default");
    string userData=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Microsoft","Edge","User Data");
@@ -642,7 +641,7 @@ internal static class Program {
     if(args.Contains("--run-legacy-once")){Portal.Report=msg=>Console.WriteLine(msg);Portal.Run(settings,args.Contains("--test"),false);return 0;}
     if(args.Contains("--restore-startup"))throw new SafeFailure("기존 Startup 방식으로 복원하는 기능은 제거했습니다. 자동 시작 켜기·끄기를 사용해 주세요.");
     if(args.Contains("--enable-fast-startup")||args.Contains("--uninstall-startup")){
-     var controller=Autostart.Controller;if(args.Contains("--enable-fast-startup"))controller.Enable(true);else controller.Remove();
+     var controller=Autostart.Controller;if(args.Contains("--enable-fast-startup"))controller.Enable();else controller.Remove();
      settings.StartAtLogon=Autostart.IsRegistered;
      settings.Save();
      AppState.Record(args.Contains("--enable-fast-startup")?"FAST_STARTUP_ENABLED_BY_USER":"STARTUP_REMOVED_BY_USER");

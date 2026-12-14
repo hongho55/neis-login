@@ -26,12 +26,12 @@ internal static class PresentationTests {
 
   var settings=new Settings{AutoRunAtLogon=false,PendingAttempt=true,OpenNeis=false,OpenKedu=true};int saves=0,descriptions=0;bool failSave=false;
   int earlyCount=0;
-  using(var panel=new StartupOptions(settings,()=>{},enabled=>{throw new Exception();},()=>"TEST_STATE",()=>earlyCount++)){
+  using(var panel=new StartupOptions(settings,()=>{},enabled=>{if(enabled)earlyCount++;},()=>"TEST_STATE")){
    check(earlyCount==0,"presentation/opening settings never changes scheduling");
    Click(panel.Controls.OfType<Button>().Single(b=>b.Text=="도우미 바로 열기"));
    check(earlyCount==1&&!settings.AutoRunAtLogon,"presentation/early launch changes timing only by explicit command");
    panel.Controls.OfType<RadioButton>().First().Checked=true;
-   check(panel.Controls.OfType<Button>().Any(b=>b.Text.StartsWith("Edge 먼저")),"presentation/Edge launch label follows automatic mode");
+   check(panel.Controls.OfType<Button>().Select(b=>b.Text).SequenceEqual(new[]{"Edge 먼저 열기 · 10초 후 인증","자동 시작 끄기"}),"presentation/only Edge-first and disable buttons are available");
    panel.Controls.OfType<RadioButton>().Last().Checked=true;
   }
   var registrations=new List<bool>();
@@ -43,12 +43,12 @@ internal static class PresentationTests {
    failSave=true;modes[1].Checked=true;
    check(saves==2&&settings.AutoRunAtLogon&&modes[0].Checked&&!modes[1].Checked&&registrations.Count==0&&settings.PendingAttempt&&!settings.OpenNeis&&settings.OpenKedu,"presentation/failed mode persistence rolls back without resetting safety or opening systems");
    check(panel.Controls.OfType<Label>().Any(l=>l.Text.Contains("저장하지 못")),"presentation/startup selector exposes persistence failure rather than claiming success");
-   Click(panel.Controls.OfType<Button>().Single(b=>b.Text=="자동 시작 켜기"));
+   Click(panel.Controls.OfType<Button>().Single(b=>b.Text=="Edge 먼저 열기 · 10초 후 인증"));
    Click(panel.Controls.OfType<Button>().Single(b=>b.Text=="자동 시작 끄기"));
    check(registrations.SequenceEqual(new[]{true,false})&&saves==2,"presentation/only explicit startup buttons reach the registration callback");
   }
   using(var panel=new StartupOptions(new Settings(),()=>{},enabled=>{throw new SafeFailure("TEST_REGISTRATION_REFUSED");},()=>"TEST_STARTUP_STATE")){
-   Click(panel.Controls.OfType<Button>().Single(b=>b.Text=="자동 시작 켜기"));
+   Click(panel.Controls.OfType<Button>().Single(b=>b.Text=="Edge 먼저 열기 · 10초 후 인증"));
    check(panel.Controls.OfType<Label>().Any(l=>l.Text=="TEST_REGISTRATION_REFUSED"),"presentation/startup registration refusal remains visible without fallback registration");
   }
 
