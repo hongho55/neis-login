@@ -53,6 +53,8 @@ internal static class RegressionTests {
   }
   Check(Refused(()=>gate.Submit(()=>submits++))&&submits==1,"A02/no second submission after stop");
   gate.Begin();gate.Submit(()=>submits++);Check(Refused(()=>gate.Submit(()=>submits++))&&submits==2,"A02/normal operation submits exactly once");
+  gate.Begin();int attempts=0;gate.Input(()=>{},()=>attempts++);
+  Check(Refused(()=>gate.Input(()=>{},()=>attempts++))&&attempts==1,"A02/no repeat input during the same operation");
   bool invariant=true;
   for(int i=0;i<200;i++){
    var raced=new OperationSafety();bool tooLate=false;int calls=0;using(var start=new ManualResetEvent(false)){
@@ -159,13 +161,27 @@ internal static class RegressionTests {
   Check(s.PendingAttempt,"B02/new diagnostic session does not clear pending");s.PendingAttempt=false;OperationSafety.RequireResolved(s.PendingAttempt);Check(!s.PendingAttempt,"B02/explicitly resolved state may proceed to normal checks");
  }
  [STAThread]static int Main(string[] args){
+  if(args.Length==1&&args[0]=="--edge-startup-smoke"){
+   // Explicit opt-in. Only open the portal and validate the new window, tab and address.
+   var timer=Stopwatch.StartNew();
+   RunTrace.Current=new ExecutionTrace("smoke","test",0,0,line=>{
+    var entry=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(line);
+    Console.WriteLine("{0} {1} {2}",timer.ElapsedMilliseconds,entry["code"],entry["stage"]);
+   },()=>{});
+   try{
+    var settings=Settings.Load();EducationOffices.Apply(settings);
+    Portal.BeginOperation(true,timer);
+    var page=Portal.OpenForSetup(settings.Profile);
+    Console.WriteLine("Verified portal: "+(page!=null)+" at "+timer.ElapsedMilliseconds+"ms");return page!=null?0:1;
+   }catch(Exception ex){Console.WriteLine("Startup stopped: "+ex.GetType().Name);return 1;}
+  }
   if(args.Length==2&&args[0]=="--preview-main")return EducationOfficeTests.Preview(args[1]);
   if(args.Length==3&&args[0]=="--observe-security")return SecurityLoadingTests.Observe(Int64.Parse(args[1]),Int32.Parse(args[2]));
   if(args.Length==1&&args[0]=="--startup-tray-child")return StartupPreferencesTests.TrayChild();
   if(args.Length==1&&args[0]=="--quiet-hidden-guide")return QuietModeTests.HiddenGuideChild();
   if(args.Length==4&&args[0]=="--lease-child"){using(var lease=new InstanceLease(args[1])){if(!lease.Owned)return 2;InstallFiles.CopyAtomic(args[2],args[3]);return 0;}}
   string temp=Path.GetFullPath(Path.GetTempPath());root=Path.GetFullPath(Path.Combine(temp,"TeacherWorkStart-Regression-"+Guid.NewGuid().ToString("N")));Directory.CreateDirectory(root);
-  try{Baseline();Cancellation();LaunchRecovery();LogsAndSettings();SelectionEvents();Hotkeys();Installation();StrictPending();StartupReadinessTests.Run(Check);QuietModeTests.Run(Check);FastStartupTests.Run(Check,root);ExecutionTraceTests.Run(Check);CertificateStartupTests.Run(Check);SecurityLoadingTests.Run(Check);PreloginRecoveryTests.Run(Check);StartupPreferencesTests.Run(Check,root);ForegroundTraceTests.Run(Check);PresentationTests.Run(Check);ForegroundRecoveryTests.Run(Check);SystemLaunchRequestTests.Run(Check);CertificateStorageTests.Run(Check);PortalConfigTests.Run(Check,root);EducationOfficeTests.Run(Check);DiagnosticsBundleTests.Run(Check,root);Console.WriteLine("PASS "+count+" regression checks; no real credentials, browser login, user settings or Startup writes");return 0;}
+  try{Baseline();Cancellation();LaunchRecovery();LogsAndSettings();SelectionEvents();Hotkeys();Installation();StrictPending();CertificateIdentityTests.Run(Check);StartupReadinessTests.Run(Check);QuietModeTests.Run(Check);FastStartupTests.Run(Check,root);ExecutionTraceTests.Run(Check);CertificateStartupTests.Run(Check);SecurityLoadingTests.Run(Check);PreloginRecoveryTests.Run(Check);StartupPreferencesTests.Run(Check,root);ForegroundTraceTests.Run(Check);PresentationTests.Run(Check);ForegroundRecoveryTests.Run(Check);SystemLaunchRequestTests.Run(Check);CertificateStorageTests.Run(Check);PortalConfigTests.Run(Check,root);EducationOfficeTests.Run(Check);DiagnosticsBundleTests.Run(Check,root);Console.WriteLine("PASS "+count+" regression checks; no real credentials, browser login, user settings or Startup writes");return 0;}
   catch(Exception e){Console.WriteLine("FAIL: "+e.GetType().Name+" "+e.Message);return 1;}
   finally{if(root.StartsWith(temp.TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&Path.GetFileName(root).StartsWith("TeacherWorkStart-Regression-"))Directory.Delete(root,true);}
  }

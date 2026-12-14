@@ -31,6 +31,8 @@ internal static class CertificateSelection {
 internal static partial class Portal {
  static string selectedRowKey;
  static bool equivalentRows;
+ static string verifiedDuplicateHash;
+ static bool verifiedDetails;
  internal static bool? RowSelected(AutomationElement element){
   object pattern;
   if(element.TryGetCurrentPattern(SelectionItemPattern.Pattern,out pattern))
@@ -73,6 +75,8 @@ internal static partial class Portal {
   int count=rows.Count(r=>r.Matches);
   if(count>1&&cert==null)throw new SafeFailure("중복 표시된 인증서의 공개 지문을 확인할 수 없습니다. 저장 위치를 확인하고 다시 등록해 주세요.");
   equivalentRows=count>1&&cert!=null&&!cert.RequiresDetails;
+  verifiedDuplicateHash=equivalentRows?cert.Hash:null;
+  verifiedDetails=cert!=null&&cert.RequiresDetails;
   RunTrace.Record(TraceEvent.CERTIFICATE_CHECK_COMPLETE,TraceStage.CERTIFICATE_IDENTITY);
   RunTrace.Record(TraceEvent.CERTIFICATE_CHECK_BEGIN,TraceStage.CERTIFICATE_SELECTION);
   Report("등록한 인증서의 선택 상태를 확인하고 있어요.");

@@ -66,6 +66,17 @@ internal static class FastStartupTests {
   foreach(string prior in new[]{immediate,omitted}){var old=new Store{Task=new LogonTaskRecord{Xml=prior,Enabled=true}};var upgrade=Controller(old,noPrior,exe);bool recognized=upgrade.IsFast&&upgrade.NeedsDelayUpdate;upgrade.Enable();check(recognized&&!upgrade.NeedsDelayUpdate&&upgrade.IsFast&&old.Calls.Count==1&&old.Calls[0]=="UPDATE"&&LogonTaskPolicy.Valid(old.Task.Xml,Sid,exe),"delay/owned immediate task updated in place without disabling deleting or creating Startup");int unchanged=old.Calls.Count;upgrade.Enable();check(old.Calls.Count==unchanged,"delay/repeated ten-second enable is idempotent");}
   var disabled=new Store{Task=new LogonTaskRecord{Xml=immediate,Enabled=false}};Controller(disabled,noPrior,exe).Enable();check(disabled.Task.Enabled&&disabled.Calls.Count==2&&disabled.Calls[0]=="UPDATE"&&disabled.Calls[1]=="ENABLE","delay/disabled owned task migrates before explicit enable");
   foreach(bool corrupt in new[]{false,true}){var failing=new Store{Task=new LogonTaskRecord{Xml=immediate,Enabled=true},RejectUpdateOnce=!corrupt,CorruptUpdateOnce=corrupt};check(Refuses(()=>Controller(failing,noPrior,exe).Enable())&&failing.Task.Xml==immediate&&failing.Task.Enabled&&failing.Calls.Count==2&&!File.Exists(Path.Combine(clean,"startup.lnk")),"delay/update failure or invalid readback restores original task without alternate startup registration");}
+  var earlyXml=LogonTaskPolicy.Build(Sid,exe,true);
+  check(earlyXml.Contains("<Arguments>--auto --early</Arguments>")&&LogonTaskPolicy.Valid(earlyXml,Sid,exe,false,true)&&!LogonTaskPolicy.Valid(earlyXml,Sid,exe),"delay/early task is distinct from the ten second policy");
+  check(!LogonTaskPolicy.Valid(earlyXml.Replace("PT0S","PT30S"),Sid,exe,true,true)&&!LogonTaskPolicy.Owned(earlyXml.Replace("--early","--other"),Sid,exe),"delay/unknown early delay and arguments are rejected");
+  var earlyStore=new Store{Task=new LogonTaskRecord{Xml=xml,Enabled=true}};
+  var early=Controller(earlyStore,noPrior,exe);
+  early.Enable(true);early.Enable(true);
+  check(early.IsFast&&early.IsEarly&&earlyStore.Calls.Count==1&&earlyStore.Calls[0]=="UPDATE","delay/explicit early registration upgrades once without a second task");
+  early.Enable(false);
+  check(early.IsFast&&!early.IsEarly&&LogonTaskPolicy.Valid(earlyStore.Task.Xml,Sid,exe),"delay/explicit ten second registration restores classic timing");
+  var broken=new Store{Task=new LogonTaskRecord{Xml=xml,Enabled=true},CorruptUpdateOnce=true};
+  check(Refuses(()=>Controller(broken,noPrior,exe).Enable(true))&&broken.Task.Xml==xml&&broken.Task.Enabled,"delay/early verification failure rolls back to the exact original task");
   var custom=new Store{Task=new LogonTaskRecord{Xml=xml.Replace("PT10S","PT30S"),Enabled=true}};check(Refuses(()=>Controller(custom,noPrior,exe).Enable())&&custom.Calls.Count==0,"delay/custom nonzero delay is never overwritten as legacy");
   using(var form=new MainWindow(new Settings(),()=>{})){
    int buttons=0,restore=0,modes=0;foreach(Control control in form.Controls){if(control is Button&&(control.Text.Contains("자동 시작")||control.Text=="10초 지연 적용"))buttons++;if(control.Text.Contains("기존 방식"))restore++;if(control is ComboBox&&control.AccessibleName=="자동 시작 후 동작")modes++;}

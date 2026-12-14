@@ -1,10 +1,10 @@
 using System;
-using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Net.NetworkInformation;
 
 // Windows logon is a separate readiness phase from portal login. This gate
 // never touches Edge or credentials. It only confirms that the interactive
-// desktop and a network interface have settled for a short interval.
+// desktop and network interface have settled. Both startup modes use this gate.
 internal sealed class StartupReadinessGate {
  internal const int StableMs=1500;
  readonly Func<bool> ready;readonly int stable;long since=-1;
@@ -24,6 +24,15 @@ internal sealed class StartupReadinessGate {
 
 internal static class StartupReadiness {
  [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+ internal static int RemainingMs(long elapsed){return elapsed>=10000?0:10000-(int)Math.Max(0,elapsed);}
+ internal static void WaitForGuard(Func<long> elapsed,Action check,Action<int> pause){
+  while(true){
+   check();
+   int remaining=RemainingMs(elapsed());
+   if(remaining==0)return;
+   pause(Math.Min(100,remaining));
+  }
+ }
  internal static bool IsReady(){
   return GetShellWindow()!=IntPtr.Zero&&Native.GetForegroundWindow()!=IntPtr.Zero&&NetworkInterface.GetIsNetworkAvailable();
  }

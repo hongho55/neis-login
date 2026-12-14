@@ -311,17 +311,18 @@ internal sealed class MainWindow:Form {
   string DescribeStartup(){
    try{
    var c=Autostart.Controller;
-   if(c.NeedsDelayUpdate)return "이전 즉시 실행 등록 · 켜기를 누르면 10초 지연을 적용해요.";
-   if(c.IsFast)return settings.AutoRunAtLogon?"자동 시작 켜짐 · Windows 준비 후 로그인·업무 시작":"자동 시작 켜짐 · 로그온 후 트레이에서 대기";
+   if(c.IsEarly)return settings.AutoRunAtLogon?"자동 시작 켜짐 · Edge 먼저 열기 · 10초 이후 준비되면 인증":"자동 시작 켜짐 · 로그온 직후 트레이에서 대기";
+   if(c.NeedsDelayUpdate)return "이전 즉시 실행 등록 · 설정에서 시작 방식을 선택해 주세요.";
+   if(c.IsFast)return settings.AutoRunAtLogon?"자동 시작 켜짐 · 10초 뒤 도우미 실행 · Windows 준비 후 로그인":"자동 시작 켜짐 · 로그온 후 트레이에서 대기";
    if(c.HasTask||StartupRegistration.HasEntry)return "확인이 필요한 시작 항목이 있어요. 자동 시작 설정을 확인하세요.";
    return "자동 시작 꺼짐 · 필요하면 설정에서 켜 주세요.";
    }catch(Exception){
    return "자동 시작 상태를 확인하지 못했어요. 설정을 확인해 주세요.";
   }
  }
- void ChangeStartup(bool enabled){if(busy)return;
+ void ChangeStartup(bool enabled,bool early=false){if(busy)return;
   AppState.Install();var controller=Autostart.Controller;
-  if(enabled)controller.Enable();else controller.Remove();
+  if(enabled)controller.Enable(early);else controller.Remove();
   settings.StartAtLogon=Autostart.IsRegistered;settings.Save();AppState.Record(enabled?"FAST_STARTUP_ENABLED_BY_USER":"STARTUP_REMOVED_BY_USER");RefreshCertificate();
  }
  void CaptureSettings(){SelectionPreferences.Save(settings,neis.Checked,kedu.Checked,persistSelection);}
@@ -431,7 +432,7 @@ internal sealed class MainWindow:Form {
     MinimizeBox=false,
     Font=Font
     }){
-   var startup=new StartupOptions(settings,()=>{persistSelection();RefreshCertificate();},ChangeStartup,DescribeStartup){Left=20,Top=20};dialog.Controls.Add(startup);
+   var startup=new StartupOptions(settings,()=>{persistSelection();RefreshCertificate();},enabled=>ChangeStartup(enabled),DescribeStartup,()=>ChangeStartup(true,true)){Left=20,Top=20};dialog.Controls.Add(startup);
    dialog.Controls.Add(new Label{Text="Edge 프로필 · 여러 프로필을 쓰는 경우에만 변경하세요.",Left=20,Top=270,Width=550});
    var profiles=new ComboBox{Left=20,Top=302,Width=550,DropDownStyle=ComboBoxStyle.DropDownList};profiles.Items.Add("Default");
    string userData=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Microsoft","Edge","User Data");
@@ -512,6 +513,7 @@ internal sealed class MainWindow:Form {
 
 internal static class Program {
  [STAThread]static int Main(string[] args){
+  var earlyClock=args.Length==2&&args[0]=="--auto"&&args[1]=="--early"?Stopwatch.StartNew():null;
   RunTrace.Start(args);
   try{
    Portal.ReturnWindowHint=Native.GetForegroundWindow();
@@ -657,7 +659,7 @@ internal static class Program {
      registration.Shown+=(o,e)=>registration.BeginInvoke((Action)(()=>registration.RegisterAt(existingWindow,location)));Application.Run(registration);return 0;
     }
     bool setup=args.Contains("--register")||args.Contains("--register-only")||args.Contains("--setup");
-    if(args.Contains("--auto")&&!setup){RunTrace.Record(TraceEvent.AUTO_CONTEXT_OPEN);using(var auto=new AutoRunContext(settings))Application.Run(auto);return 0;}
+    if(args.Contains("--auto")&&!setup){RunTrace.Record(TraceEvent.AUTO_CONTEXT_OPEN);using(var auto=new AutoRunContext(settings,new AutoRunServices{EarlyClock=earlyClock}))Application.Run(auto);return 0;}
     RunTrace.Record(TraceEvent.MAIN_WINDOW_OPEN);
     var form=new MainWindow(settings);
     form.Shown+=(o,e)=>{if(setup)form.BeginSetup();};

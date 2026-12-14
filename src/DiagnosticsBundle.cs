@@ -48,7 +48,14 @@ internal static class TraceSummary {
    if(elapsed>lastAt)lastAt=elapsed;
    if(AttemptEvents.Contains(code))digest.Attempt=true;
    switch(code){
+    case "EDGE_LAUNCH_REQUEST":waitStart["EDGE_WINDOW_VISIBLE"]=elapsed;break;
+    case "EDGE_WINDOW_VISIBLE":
+     long launched;
+     if(waitStart.TryGetValue("EDGE_WINDOW_VISIBLE",out launched)&&elapsed>=launched)digest.StageWaitMs["EDGE_WINDOW_VISIBLE"]=elapsed-launched;
+     break;
+    case "AUTO_STARTUP_WAIT":case "CERTIFICATE_CHECK_BEGIN":
     case "WAIT_BEGIN":waitStart[stage]=elapsed;break;
+    case "AUTO_STARTUP_READY":case "CERTIFICATE_CHECK_COMPLETE":
     case "WAIT_READY":{long begun;if(waitStart.TryGetValue(stage,out begun)&&elapsed>=begun)digest.StageWaitMs[stage]=elapsed-begun;break;}
     case "ERROR":case "WAIT_TIMEOUT":case "WAIT_FAILED":
      if(!failed){failed=true;failedAt=elapsed;digest.FailureStage=stage;digest.FailureType=code=="WAIT_TIMEOUT"?"TIMEOUT":(Text(e,"error_type")??"UNKNOWN");}

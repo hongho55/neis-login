@@ -32,6 +32,7 @@ using System.Web.Script.Serialization;
  SETTINGS_REQUESTED,
  EXISTING_SESSION,
  EDGE_LAUNCH_REQUEST,
+ EDGE_PROCESS_STARTED,
  EDGE_WINDOW_VISIBLE,
  EDGE_WAIT_EXTENDED,
  CERTIFICATE_OPEN_REQUEST,
@@ -63,6 +64,7 @@ using System.Web.Script.Serialization;
  internal enum TraceStage {
  NONE,
  WINDOWS_READY,
+ STARTUP_GUARD,
  EDGE_LAUNCH,
  EDGE_NEW_WINDOW,
  PORTAL_TAB,
@@ -91,6 +93,7 @@ internal sealed class ExecutionTrace {
  internal ExecutionTrace(string runMode,string build,int process,int desktopSession,Action<string> sink,Action onFailure){mode=runMode;version=build;pid=process;session=desktopSession;write=sink;failed=onFailure;}
  internal static string Mode(string[] args){
   if(args.Contains("--logging-self-check"))return "logging_check";
+  if(args.Length==2&&args[0]=="--auto"&&args[1]=="--early")return "auto_early";
   if(args.Contains("--auto"))return "auto";
   if(args.Contains("--install-only"))return "install";
   if(args.Contains("--storage-check-existing"))return "storage_check";

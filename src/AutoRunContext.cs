@@ -21,6 +21,7 @@ internal sealed class AutoRunServices {
  internal Func<Settings,string> Validate=s=>AutoRunEligibility.Check(s,()=>Vault.Exists(s.Target));
  internal Func<Settings,bool> Run=s=>Portal.Run(s,false);
  internal Func<StartupReadinessGate> Readiness=()=>new StartupReadinessGate(StartupReadiness.IsReady);
+ internal Stopwatch EarlyClock=null;
  internal int StartupLimitMs=90000;
  internal Action<string> Record=AppState.Record;
  internal Func<bool> LogFailed=()=>AppState.HasLogFailure;
@@ -78,7 +79,7 @@ internal sealed class AutoRunContext:ApplicationContext {
  }
  void BeginStartupReadiness(){
   startItem.Enabled=true;
-  RunTrace.Record(TraceEvent.AUTO_STARTUP_WAIT,TraceStage.WINDOWS_READY,limitMs:services.StartupLimitMs);UpdateProgress("Windows 시작 환경을 확인하고 있어요.");
+  RunTrace.Record(TraceEvent.AUTO_STARTUP_WAIT,TraceStage.WINDOWS_READY,limitMs:services.StartupLimitMs);UpdateProgress("Windows 화면과 네트워크 연결을 확인하고 있어요.");
   startupClock=System.Diagnostics.Stopwatch.StartNew();startupGate=services.Readiness();
   startupTimer=new System.Windows.Forms.Timer{Interval=500};startupTimer.Tick+=(o,e)=>StartupTick();startupTimer.Start();StartupTick();
  }
@@ -102,7 +103,7 @@ internal sealed class AutoRunContext:ApplicationContext {
    if(reason!=null){RunTrace.Record(TraceEvent.AUTO_PREFLIGHT_REJECTED);Present(reason,false);return;}
    RunTrace.Record(TraceEvent.AUTO_PREFLIGHT_ACCEPTED);
    Portal.Report=message=>Post(()=>UpdateProgress(message));Portal.Milestone=timing.Mark;
-   Portal.BeginOperation(fromLogon);running=true;RunTrace.Record(TraceEvent.AUTO_WORK_START);
+   Portal.BeginOperation(fromLogon,fromLogon?services.EarlyClock:null);running=true;RunTrace.Record(TraceEvent.AUTO_WORK_START);
    startItem.Enabled=false;stopItem.Enabled=true;settingsRequested=false;
    if(services.ProgressVisible){workProgress=new WorkProgressWindow(RequestStop);workProgress.Show();Native.PointerNoticeVisibility=workProgress.SetPointerNoticeVisible;Native.SecurityObservationArea=workProgress.MoveOutsideObservation;}
    UpdateProgress("업무용 Edge를 열고 있어요.");

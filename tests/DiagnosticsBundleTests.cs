@@ -20,6 +20,8 @@ internal static class DiagnosticsBundleTests {
  internal static void Run(Action<bool,string> check,string root){
   var ok=TraceSummary.Digest("a.jsonl",Success(2700));
   check(ok.Attempt&&ok.Outcome==RunOutcome.Success&&ok.StageWaitMs["CERTIFICATE_BUTTON_READY"]==2700&&ok.DurationMs==5000&&ok.Mode=="auto"&&ok.Version=="0.4.16.0","diag/successful run is an attempt with its measured stage wait and duration");
+  var startup=TraceSummary.Digest("early.jsonl",new[]{Line("AUTO_STARTUP_WAIT","WINDOWS_READY",100,"auto",null),Line("AUTO_STARTUP_READY","WINDOWS_READY",1800,"auto",null),Line("EDGE_LAUNCH_REQUEST","EDGE_LAUNCH",1900,"auto",null),Line("EDGE_WINDOW_VISIBLE","EDGE_NEW_WINDOW",2600,"auto",null),Line("CERTIFICATE_CHECK_BEGIN","CERTIFICATE_SELECTION",5000,"auto",null),Line("CERTIFICATE_CHECK_COMPLETE","CERTIFICATE_SELECTION",5200,"auto",null)});
+  check(startup.StageWaitMs["WINDOWS_READY"]==1700&&startup.StageWaitMs["EDGE_WINDOW_VISIBLE"]==700&&startup.StageWaitMs["CERTIFICATE_SELECTION"]==200,"diag/separate desktop, first Edge window and certificate timings");
   var lingering=TraceSummary.Digest("a-long.jsonl",Success(2700).Concat(new[]{Line("FOREGROUND_SAMPLE","NONE",18962071,"auto",null)}));
   check(lingering.Outcome==RunOutcome.Success&&lingering.DurationMs==5000,"diag/duration is time to the outcome, not how long the helper window stayed open afterwards");
   var lateFailure=TraceSummary.Digest("b-long.jsonl",Timeout().Concat(new[]{Line("FOREGROUND_SAMPLE","NONE",9000000,"auto",null)}));

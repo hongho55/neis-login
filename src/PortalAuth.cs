@@ -27,9 +27,10 @@ internal static partial class Portal {
   try{return RunCore(s,test,direct);}finally{try{if(focusReturn!=null)ReturnFocus(FocusPoint.RUN_FINALLY_RETURN);}finally{focusReturn=null;}}
  }
  static void RecheckIdentity(Settings s){
-  if(!String.IsNullOrEmpty(s.CertSha256)){
+  if(!String.IsNullOrEmpty(s.CertSha256)||verifiedDuplicateHash!=null){
    var current=CertificateIdentity.Verify(s,CertificateStorage.From(s));
-   if(equivalentRows&&current.RequiresDetails)throw new SafeFailure("공개 인증서 목록이 변경되었습니다. 작업을 중단합니다.");
+   if(current==null||current.RequiresDetails!=verifiedDetails||(verifiedDuplicateHash!=null&&current.Hash!=verifiedDuplicateHash))
+    throw new SafeFailure("공개 인증서 목록이 변경되었습니다. 작업을 중단합니다.");
   }
  }
  static void AuthenticateDirect(Settings s,PortalContext c,PreparedCertificateStorage storage=null){

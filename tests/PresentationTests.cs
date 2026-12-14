@@ -25,6 +25,15 @@ internal static class PresentationTests {
   check(!kept.TryReturn(r=>{observations++;throw new IOException("INJECTED");})&&observations==1&&activations==0,"presentation/foreground return observer failure cannot activate another window");
 
   var settings=new Settings{AutoRunAtLogon=false,PendingAttempt=true,OpenNeis=false,OpenKedu=true};int saves=0,descriptions=0;bool failSave=false;
+  int earlyCount=0;
+  using(var panel=new StartupOptions(settings,()=>{},enabled=>{throw new Exception();},()=>"TEST_STATE",()=>earlyCount++)){
+   check(earlyCount==0,"presentation/opening settings never changes scheduling");
+   Click(panel.Controls.OfType<Button>().Single(b=>b.Text=="도우미 바로 열기"));
+   check(earlyCount==1&&!settings.AutoRunAtLogon,"presentation/early launch changes timing only by explicit command");
+   panel.Controls.OfType<RadioButton>().First().Checked=true;
+   check(panel.Controls.OfType<Button>().Any(b=>b.Text.StartsWith("Edge 먼저")),"presentation/Edge launch label follows automatic mode");
+   panel.Controls.OfType<RadioButton>().Last().Checked=true;
+  }
   var registrations=new List<bool>();
   using(var panel=new StartupOptions(settings,()=>{saves++;if(failSave)throw new IOException("INJECTED");},registrations.Add,()=>{descriptions++;return "TEST_STARTUP_STATE";})){
    var modes=panel.Controls.OfType<RadioButton>().ToArray();

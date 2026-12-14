@@ -32,10 +32,10 @@ internal static class QuietModeTests {
  [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr hwnd);
  [DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr hwnd,uint message,IntPtr w,IntPtr l);
  static Settings Ready(){return new Settings{Verified=true,CertUser="TEST_ONLY",CertIssuer="TEST_ONLY",CertExpiry="2099-12-31"};}
- static Result Execute(Settings settings,Func<Settings,string> validate,Func<Settings,Result,bool> work,Action<AutoRunContext,Result> tick=null,bool logFailed=false,bool factoryFails=false,bool visibleTray=false,bool showProgress=false,Func<bool> readiness=null,int startupLimit=90000){
+ static Result Execute(Settings settings,Func<Settings,string> validate,Func<Settings,Result,bool> work,Action<AutoRunContext,Result> tick=null,bool logFailed=false,bool factoryFails=false,bool visibleTray=false,bool showProgress=false,Func<bool> readiness=null,int startupLimit=90000,bool early=false){
   var result=new Result();AutoRunContext context=null;
   var services=new AutoRunServices{Readiness=()=>new StartupReadinessGate(()=>true,0),
-   StartupLimitMs=startupLimit,Validate=validate,LogFailed=()=>logFailed,TrayVisible=visibleTray,ProgressVisible=showProgress,
+   EarlyClock=early?Stopwatch.StartNew():null,StartupLimitMs=startupLimit,Validate=validate,LogFailed=()=>logFailed,TrayVisible=visibleTray,ProgressVisible=showProgress,
    Run=s=>{result.Work++;result.HasMainDuringWork=context.HasMainWindow;try{return work(s,result);}finally{result.WorkerDone=true;}},
    Record=code=>result.Records.Add(code),Fatal=message=>result.Fatal++,
    CreateMain=(s,message,open)=>{result.Forms++;result.Notice=message;result.SettingsOpened=open;if(factoryFails)throw new InvalidOperationException("injected guide failure");return new Guide();}
@@ -106,7 +106,14 @@ internal static class QuietModeTests {
   check(manualState.PendingAttempt&&!manualState.AutoRunAtLogon&&manual.Released,"startup/program-only mode preserves unresolved attempt and releases auto resources");
   int preflight=0;
   var offline=Execute(Ready(),s=>{preflight++;return null;},(s,r)=>true,readiness:()=>false,startupLimit:1);
-  check(offline.Work==0&&preflight==0&&offline.Records.Contains("AUTO_STARTUP_DEFERRED")&&offline.Forms==0,"startup/offline deadline defers to tray without launching or validating");
+  check(offline.Work==0&&preflight==0&&offline.Records.Contains("AUTO_STARTUP_DEFERRED")&&offline.Forms==0,"startup/unready desktop or network deadline defers to tray without launching or validating");
+  var disconnected=Execute(Ready(),s=>{preflight++;return null;},(s,r)=>true,readiness:()=>false,startupLimit:1,early:true);
+  check(disconnected.Work==0&&preflight==0&&disconnected.Records.Contains("AUTO_STARTUP_DEFERRED"),"startup/early mode waits for a usable desktop and network before opening a portal URL");
+  int probes=0;
+  var online=Execute(Ready(),s=>null,(s,r)=>true,readiness:()=>++probes>=2,early:true);
+  check(online.Work==1&&probes==2&&online.ResidentAfterSuccess,"startup/early mode launches once when the network becomes available");
+  var trayOnly=Execute(manualState,s=>{preflight++;return null;},(s,r)=>true,early:true);
+  check(trayOnly.Work==0&&preflight==0&&trayOnly.Records.Contains("AUTO_MANUAL_WAIT"),"startup/early schedule preserves tray-only choice");
   var aborted=Execute(Ready(),s=>{preflight++;return null;},(s,r)=>true,(ctx,r)=>{if(ctx.WaitingForStartup)ctx.RequestStop();},readiness:()=>false);
   check(aborted.Work==0&&preflight==0&&aborted.Records.Contains("AUTO_STARTUP_CANCELLED"),"startup/stop during readiness cancels pending automatic work");
   var bypass=Execute(Ready(),s=>null,(s,r)=>true,(ctx,r)=>{if(ctx.WaitingForStartup)ctx.RequestStart();},readiness:()=>false);

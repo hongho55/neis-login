@@ -25,7 +25,8 @@ internal static partial class Portal {
  static readonly OperationSafety operation=new OperationSafety();
  internal static bool Cancelled {get{return operation.Cancelled;}}
  static bool logonLaunch;
- internal static void BeginOperation(bool fromLogon=false){operation.Begin();selectedRowKey=null;equivalentRows=false;securityGate=null;logonLaunch=fromLogon;}
+ static Stopwatch earlyClock;
+ internal static void BeginOperation(bool fromLogon=false,Stopwatch startup=null){earlyClock=fromLogon?startup:null;operation.Begin();selectedRowKey=null;equivalentRows=false;verifiedDuplicateHash=null;verifiedDetails=false;securityGate=null;logonLaunch=fromLogon;}
  internal static void ResetTarget(){workWindow=IntPtr.Zero;workProcess=0;workProfile=null;workPortalTabKey=null;launch.Reset();securityGate=null;}
  internal static bool RequestStop(){return operation.RequestStop();}
  internal static void Input(Action persistPending,Action input){operation.Input(persistPending,input);}
@@ -46,20 +47,22 @@ internal static partial class Portal {
  }
  internal static AutomationElement Id(AutomationElement e,string id){return e==null?null:e.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.AutomationIdProperty,id));}
  static List<IntPtr> BrowserHandles(){
-  var result=new List<IntPtr>();
-   Native.EnumWindows((h,p)=>{
+  // One process snapshot per poll, without UIA calls for unrelated desktop windows.
+  var windows=new Dictionary<IntPtr,uint>();
+  bool complete=Native.EnumWindows((h,p)=>{
+   if(Cancelled)return false;
    uint pid;
-   Native.GetWindowThreadProcessId(h,out pid);
-    try{
-    if(Native.IsWindowVisible(h)){
-     using(var process=Process.GetProcessById((int)pid))if(process.ProcessName==PortalConfig.Current.BrowserProcess)result.Add(h);
-    }
-    }catch(ArgumentException){
-    }catch(ElementNotAvailableException){
-   }
+   if(Native.IsWindowVisible(h)&&Native.GetWindowThreadProcessId(h,out pid)!=0)windows[h]=pid;
    return true;
   },IntPtr.Zero);
-  return result;
+  CheckCancel();
+  if(!complete)throw new SafeFailure("기존 창 목록을 확인하지 못했습니다. Edge 창을 추가로 열지 않습니다.");
+  var ids=new HashSet<uint>();
+  foreach(var process in Process.GetProcessesByName(PortalConfig.Current.BrowserProcess)){
+   using(process)ids.Add((uint)process.Id);
+  }
+  CheckCancel();
+  return windows.Where(pair=>ids.Contains(pair.Value)).Select(pair=>pair.Key).ToList();
  }
  internal static List<Tuple<IntPtr,AutomationElement>> Windows(){
   var result=new List<Tuple<IntPtr,AutomationElement>>();
@@ -81,10 +84,16 @@ internal static partial class Portal {
   ForegroundTrace.Sample(hwnd,foreground?FocusPoint.TAB_FOREGROUND:FocusPoint.TAB_BACKGROUND);
  }
  internal static void Launch(string profile){
-  RunTrace.Record(TraceEvent.EDGE_LAUNCH_REQUEST,TraceStage.EDGE_LAUNCH);
+  CheckCancel();
   string arguments=WindowFlow.LaunchArguments(profile,Origin+LoginPath);
   string exe=FindEdgeExecutable();if(exe==null)throw new SafeFailure("Microsoft Edge 설치 경로를 찾지 못했습니다.");
-  Process.Start(new ProcessStartInfo(exe,arguments){UseShellExecute=true});
+  CheckCancel();
+  RunTrace.Record(TraceEvent.EDGE_LAUNCH_REQUEST,TraceStage.EDGE_LAUNCH);
+  CheckCancel();
+  using(var process=Process.Start(new ProcessStartInfo(exe,arguments){UseShellExecute=false})){
+   if(process==null)throw new SafeFailure("Edge 시작 요청을 확인하지 못했습니다. 자동으로 다시 열지 않습니다.");
+  }
+  RunTrace.Record(TraceEvent.EDGE_PROCESS_STARTED);
  }
  // Fixed install locations only; the executable path is intentionally not configurable.
  internal static string FindEdgeExecutable(){
@@ -112,7 +121,7 @@ internal static partial class Portal {
     if(!launch.Pending){
      // Existing browser windows are excluded; a failed request is only retried explicitly.
      workProfile=profile;workWindow=IntPtr.Zero;workPortalTabKey=null;launch.Begin(before);
-     Report("업무 전용 Edge 창을 열고 있어요.");Launch(profile);
+     Report("업무 전용 Edge 창을 열고 있어요.");Launch(profile);CheckCancel();
     }
     var elapsed=Stopwatch.StartNew();bool visible=false,extended=false;
     var found=Wait(()=>{
@@ -137,7 +146,19 @@ internal static partial class Portal {
   if(focusReturn!=null){focusReturn.Own(workWindow);ReturnFocus(FocusPoint.EDGE_CREATED_RETURN);}
  }
  static PortalContext EnsurePortal(string profile,bool foreground,bool allowCreate=true){
-  EnsureWindow(profile,allowCreate);var window=BoundWindow();
+  EnsureWindow(profile,allowCreate);
+  if(earlyClock!=null){
+   // Discovery is read-only. Wait before tab selection, focus or portal interaction.
+   var clock=earlyClock;
+   if(StartupReadiness.RemainingMs(clock.ElapsedMilliseconds)>0){
+    Report("Edge 창이 열렸어요. Windows 시작 직후에는 잠시 기다립니다.");
+    RunTrace.Record(TraceEvent.WAIT_BEGIN,TraceStage.STARTUP_GUARD,limitMs:10000);
+    StartupReadiness.WaitForGuard(()=>clock.ElapsedMilliseconds,CheckCancel,Thread.Sleep);
+    RunTrace.Record(TraceEvent.WAIT_READY,TraceStage.STARTUP_GUARD);
+   }
+   earlyClock=null;
+  }
+  CheckCancel();var window=BoundWindow();
   if(window==null)throw new SafeFailure("업무 전용 창이 닫혔어요. 다른 창으로 대상을 바꾸지 않습니다.");
   var tab=Wait(()=>{
    CheckCancel();if(BoundWindow()==null)throw new SafeFailure("업무 창이 닫혔거나 바뀌었습니다. 다른 창으로 대신 진행하지 않습니다.");

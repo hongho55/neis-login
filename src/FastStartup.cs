@@ -60,15 +60,15 @@ internal static class LogonTaskPolicy {
  internal const string Marker="TeacherWorkStart.FastStartup.v1";
  internal const string Namespace="http://schemas.microsoft.com/windows/2004/02/mit/task";
  internal const string Delay="PT10S";
- internal static string Build(string sid,string executable){
+ internal static string Build(string sid,string executable,bool early=false){
   string user=SecurityElement.Escape(sid),exe=SecurityElement.Escape(executable),dir=SecurityElement.Escape(Path.GetDirectoryName(executable));
   return "<Task version=\"1.2\" xmlns=\""+Namespace+"\"><RegistrationInfo><Description>업무 시작 도우미 · 현재 사용자 로그온 · --auto</Description><Source>"+Marker+"</Source></RegistrationInfo>"+
-   "<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>"+user+"</UserId><Delay>"+Delay+"</Delay></LogonTrigger></Triggers>"+
+   "<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>"+user+"</UserId><Delay>"+(early?"PT0S":Delay)+"</Delay></LogonTrigger></Triggers>"+
    "<Principals><Principal id=\"CurrentUser\"><UserId>"+user+"</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>"+
    "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"+
    "<AllowHardTerminate>false</AllowHardTerminate><StartWhenAvailable>false</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>"+
    "<AllowStartOnDemand>true</AllowStartOnDemand><Enabled>false</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority></Settings>"+
-   "<Actions Context=\"CurrentUser\"><Exec><Command>"+exe+"</Command><Arguments>--auto</Arguments><WorkingDirectory>"+dir+"</WorkingDirectory></Exec></Actions></Task>";
+   "<Actions Context=\"CurrentUser\"><Exec><Command>"+exe+"</Command><Arguments>"+(early?"--auto --early":"--auto")+"</Arguments><WorkingDirectory>"+dir+"</WorkingDirectory></Exec></Actions></Task>";
  }
   static XmlDocument Parse(string xml){
   var doc=new XmlDocument{XmlResolver=null};
@@ -101,20 +101,23 @@ internal static class LogonTaskPolicy {
  internal static bool Owned(string xml,string sid,string executable){
   try{var doc=Parse(xml);var ns=Names(doc);return Value(doc,ns,"RegistrationInfo/Source")==Marker&&
    doc.SelectNodes("/t:Task/t:Principals/*",ns).Count==1&&SameUser(Value(doc,ns,"Principals/t:Principal/t:UserId"),sid)&&
-   doc.SelectNodes("/t:Task/t:Actions/*",ns).Count==1&&String.Equals(Value(doc,ns,"Actions/t:Exec/t:Command"),executable,StringComparison.OrdinalIgnoreCase)&&Value(doc,ns,"Actions/t:Exec/t:Arguments")=="--auto";
+   doc.SelectNodes("/t:Task/t:Actions/*",ns).Count==1&&String.Equals(Value(doc,ns,"Actions/t:Exec/t:Command"),executable,StringComparison.OrdinalIgnoreCase)&&(Value(doc,ns,"Actions/t:Exec/t:Arguments")=="--auto"||Value(doc,ns,"Actions/t:Exec/t:Arguments")=="--auto --early");
   }catch(XmlException){return false;}
  }
- internal static string WithDelay(string xml){
+ internal static string WithDelay(string xml,bool early){
   var doc=Parse(xml);var ns=Names(doc);var trigger=doc.SelectSingleNode("/t:Task/t:Triggers/t:LogonTrigger",ns);var delay=trigger.SelectSingleNode("t:Delay",ns);
-  if(delay==null){delay=doc.CreateElement("Delay",Namespace);trigger.AppendChild(delay);}delay.InnerText=Delay;return doc.OuterXml;
+  if(delay==null){delay=doc.CreateElement("Delay",Namespace);trigger.AppendChild(delay);}delay.InnerText=early?"PT0S":Delay;
+  doc.SelectSingleNode("/t:Task/t:Actions/t:Exec/t:Arguments",ns).InnerText=early?"--auto --early":"--auto";
+  return doc.OuterXml;
  }
- internal static bool Valid(string xml,string sid,string executable,bool allowImmediate=false){
+ internal static bool Valid(string xml,string sid,string executable,bool allowImmediate=false,bool early=false){
   if(!Owned(xml,sid,executable))return false;
   try{
   var doc=Parse(xml);var ns=Names(doc);Func<string,string> value=p=>Value(doc,ns,p)??Default(p);
   string delay=value("Triggers/t:LogonTrigger/t:Delay");
   TimeSpan duration=delay==null?TimeSpan.Zero:XmlConvert.ToTimeSpan(delay);
-  return doc.SelectNodes("/t:Task/t:Triggers/*",ns).Count==1&&SameUser(value("Triggers/t:LogonTrigger/t:UserId"),sid)&&value("Triggers/t:LogonTrigger/t:Enabled")=="true"&&(duration==TimeSpan.FromSeconds(10)||(allowImmediate&&duration==TimeSpan.Zero))&&
+  return doc.SelectNodes("/t:Task/t:Triggers/*",ns).Count==1&&SameUser(value("Triggers/t:LogonTrigger/t:UserId"),sid)&&value("Triggers/t:LogonTrigger/t:Enabled")=="true"&&value("Actions/t:Exec/t:Arguments")==(early?"--auto --early":"--auto")&&
+   (early?duration==TimeSpan.Zero:(duration==TimeSpan.FromSeconds(10)||(allowImmediate&&duration==TimeSpan.Zero)))&&
    value("Principals/t:Principal/t:LogonType")=="InteractiveToken"&&value("Principals/t:Principal/t:RunLevel")=="LeastPrivilege"&&
    value("Settings/t:MultipleInstancesPolicy")=="IgnoreNew"&&value("Settings/t:DisallowStartIfOnBatteries")=="false"&&value("Settings/t:StopIfGoingOnBatteries")=="false"&&
    value("Settings/t:StartWhenAvailable")=="false"&&value("Settings/t:RunOnlyIfNetworkAvailable")=="false"&&value("Settings/t:RunOnlyIfIdle")=="false"&&value("Settings/t:WakeToRun")=="false"&&
@@ -166,32 +169,38 @@ internal sealed class FastStartupController {
   removeLegacy=clearLegacy??StartupRegistration.RemoveLegacy;
  }
  LogonTaskRecord Checked(){var task=tasks.Read();if(task!=null&&!LogonTaskPolicy.Owned(task.Xml,sid,exe))throw new SafeFailure("같은 이름의 다른 예약 작업이 있어 변경하지 않았습니다.");return task;}
- bool Valid(LogonTaskRecord task,bool allowImmediate=false){return task!=null&&task.RunLevel==0&&task.LogonType==3&&LogonTaskPolicy.Valid(task.Xml,sid,exe,allowImmediate);}
- internal bool IsFast {get{var task=Checked();return Valid(task,true)&&task.Enabled;}}
+ bool Valid(LogonTaskRecord task,bool allowImmediate=false,bool early=false){return task!=null&&task.RunLevel==0&&task.LogonType==3&&LogonTaskPolicy.Valid(task.Xml,sid,exe,allowImmediate,early);}
+ bool Recognized(LogonTaskRecord task){return Valid(task,true)||Valid(task,false,true);}
+ internal bool IsFast {get{var task=Checked();return Recognized(task)&&task.Enabled;}}
+ internal bool IsEarly {get{var task=Checked();return Valid(task,false,true)&&task.Enabled;}}
  internal bool NeedsDelayUpdate {get{var task=Checked();return Valid(task,true)&&!Valid(task);}}
  internal bool HasTask {get{return tasks.Read()!=null;}}
- void UpdateDelay(LogonTaskRecord original){
+ void UpdateDelay(LogonTaskRecord original,bool early){
+  bool wasEarly=Valid(original,false,true),wasStandard=Valid(original);
   try{
-   tasks.Update(LogonTaskPolicy.WithDelay(original.Xml));var updated=Checked();
-   if(!Valid(updated)||updated.Enabled!=original.Enabled)throw new SafeFailure("예약 작업의 10초 지연 결과를 확인하지 못했습니다.");
+   tasks.Update(LogonTaskPolicy.WithDelay(original.Xml,early));var updated=Checked();
+   if(!Valid(updated,false,early)||updated.Enabled!=original.Enabled)throw new SafeFailure("예약 작업의 실행 방식을 확인하지 못했습니다.");
   }catch(Exception){
-   try{tasks.Update(original.Xml);var restored=Checked();if(!Valid(restored,true)||Valid(restored)||restored.Enabled!=original.Enabled)throw new InvalidOperationException();}
-   catch(Exception){throw new SafeFailure("10초 지연 적용과 원래 예약 작업 복원을 확인하지 못했습니다. 추가 등록하지 않았으니 예약 작업 상태를 확인해 주세요.");}
-   throw new SafeFailure("10초 지연을 적용하지 못해 원래 예약 작업으로 복원했습니다. 권한을 올리거나 자동 재시도하지 않습니다.");
+   try{tasks.Update(original.Xml);var restored=Checked();if(!Recognized(restored)||Valid(restored,false,true)!=wasEarly||Valid(restored)!=wasStandard||restored.Enabled!=original.Enabled)throw new InvalidOperationException();}
+   catch(Exception){throw new SafeFailure("시작 방식 적용과 원래 예약 작업 복원을 확인하지 못했습니다. 추가 등록하지 않았으니 예약 작업 상태를 확인해 주세요.");}
+   throw new SafeFailure("시작 방식을 적용하지 못해 원래 예약 작업으로 복원했습니다. 권한을 올리거나 자동 재시도하지 않습니다.");
   }
  }
- internal void Enable(){
+ internal void Enable(bool early=false){
   if(legacy())throw new SafeFailure("이전 Run 등록이 남아 있어 전환하지 않았습니다. 기존 자동 시작 등록 상태를 먼저 확인해 주세요.");
-  startup.Preflight();var original=Checked();if(original!=null&&!Valid(original,true))throw new SafeFailure("기존 예약 작업 설정이 바뀌어 덮어쓰지 않았습니다. 등록 상태를 확인해 주세요.");
-  if(original!=null&&!Valid(original)){UpdateDelay(original);original=Checked();}
+  startup.Preflight();var original=Checked();if(original!=null&&!Recognized(original))throw new SafeFailure("기존 예약 작업 설정이 바뀌어 덮어쓰지 않았습니다. 등록 상태를 확인해 주세요.");
+  if(original!=null&&!Valid(original,false,early)){
+   UpdateDelay(original,early);original=Checked();
+   if(!Valid(original,false,early))throw new SafeFailure("예약 작업 변경 결과를 확인할 수 없습니다.");
+  }
   if(original!=null&&original.Enabled&&!startup.Exists)return;
   bool created=original==null,suspended=false;
   try{
-   if(created)tasks.CreateDisabled(LogonTaskPolicy.Build(sid,exe));
+   if(created)tasks.CreateDisabled(LogonTaskPolicy.Build(sid,exe,early));
    var staged=Checked();
-   if(!Valid(staged)||(created&&staged.Enabled))throw new SafeFailure("예약 작업의 사용자·권한·실행 설정을 확인하지 못했습니다. 단계: "+(staged==null?"작업 조회 실패":("설정 검증="+Valid(staged)+", 활성="+staged.Enabled)));
+   if(!Valid(staged,false,early)||(created&&staged.Enabled))throw new SafeFailure("예약 작업의 사용자·권한·실행 설정을 확인하지 못했습니다. 단계: "+(staged==null?"작업 조회 실패":("설정 검증="+Valid(staged,false,early)+", 활성="+staged.Enabled)));
    suspended=startup.Suspend();tasks.Enable(true);
-   if(!IsFast||startup.Exists)throw new SafeFailure("자동 시작 전환 결과를 확인하지 못했습니다.");
+   var enabled=Checked();if(!Valid(enabled,false,early)||!enabled.Enabled||startup.Exists)throw new SafeFailure("자동 시작 전환 결과를 확인하지 못했습니다.");
   }catch(Exception failure){
     try{
     var task=Checked();
