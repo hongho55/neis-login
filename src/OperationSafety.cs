@@ -6,13 +6,18 @@ using System.Security;
 
 // Cancellation and submission have one explicit, testable ordering boundary.
 internal sealed class OperationSafety {
- readonly object sync=new object();bool cancelled,submissionStarted;
+ readonly object sync=new object();bool cancelled,inputStarted,submissionStarted;
  internal bool Cancelled {get{lock(sync)return cancelled;}}
- internal void Begin(){lock(sync){cancelled=false;submissionStarted=false;}}
+ internal void Begin(){lock(sync){cancelled=false;inputStarted=false;submissionStarted=false;}}
  internal bool RequestStop(){lock(sync){cancelled=true;return submissionStarted;}}
  internal void Check(){lock(sync){if(cancelled)throw new SafeFailure(submissionStarted?"중단했습니다. 이미 시작한 제출은 취소할 수 없으며 자동 재제출하지 않습니다.":"제출 전에 중단했습니다. 새 제출은 시작하지 않습니다.");}}
  internal void Input(Action persistPending,Action input){
-  Check();try{persistPending();}
+  lock(sync){
+   Check();
+   if(inputStarted||submissionStarted)throw new SafeFailure("같은 작업에서 암호 입력을 반복하지 않습니다.");
+   inputStarted=true;
+  }
+  try{persistPending();}
   catch(IOException){throw StateSaveFailure();}catch(UnauthorizedAccessException){throw StateSaveFailure();}catch(SecurityException){throw StateSaveFailure();}
   Check();input();
  }

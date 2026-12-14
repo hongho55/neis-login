@@ -40,9 +40,8 @@ internal static class CertificateRowData {
  }
  internal static CertificateInfo Parse(string[] cells){
   if(cells==null||cells.Length<4)return null;var names=cells.Select(value=>(value??"").Trim()).ToArray();
-  string date=names.FirstOrDefault(value=>Regex.IsMatch(value,@"^\d{4}-\d{2}-\d{2}$"));DateTime expiry;
-  if(date==null||!DateTime.TryParse(date,out expiry))return null;
-  int index=Array.IndexOf(names,date);if(index<1||index+1>=names.Length)return null;
-  return new CertificateInfo{User=names[index-1],Expiry=date,Issuer=names[index+1]};
+  DateTime expiry;
+  if(names.Length!=4||names[1]==""||names[3]==""||!DateTime.TryParseExact(names[2],"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out expiry))return null;
+  return new CertificateInfo{User=names[1],Expiry=names[2],Issuer=names[3]};
  }
 }

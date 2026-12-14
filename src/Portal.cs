@@ -8,7 +8,10 @@ using System.Windows.Automation;
 
 internal sealed class CertificateInfo {
  public string User,Expiry,Issuer;
- public override string ToString(){return User+" | "+Expiry+" | "+Issuer;}
+ internal SigningCertificate PublicCertificate;
+ internal string Hash {get{return PublicCertificate==null?"":PublicCertificate.Hash;}}
+ internal bool Matches(Settings s){return User==s.CertUser&&Expiry==s.CertExpiry&&Issuer==s.CertIssuer;}
+ public override string ToString(){return User+" | "+Expiry+" | "+Issuer+(Hash==""?"":" | SHA256 "+Hash.Substring(0,12));}
 }
 internal sealed class PortalContext {internal IntPtr Hwnd;internal AutomationElement Window,Doc;internal string Path;}
 internal sealed class BrowserTab {internal IntPtr Hwnd;internal AutomationElement Window,Tab;}
@@ -21,7 +24,8 @@ internal static partial class Portal {
  internal static string MainPath{get{return PortalConfig.Current.MainPath;}}
  static readonly OperationSafety operation=new OperationSafety();
  internal static bool Cancelled {get{return operation.Cancelled;}}
- internal static void BeginOperation(){operation.Begin();securityGate=null;}
+ static bool logonLaunch;
+ internal static void BeginOperation(bool fromLogon=false){operation.Begin();selectedRowKey=null;equivalentRows=false;securityGate=null;logonLaunch=fromLogon;}
  internal static void ResetTarget(){workWindow=IntPtr.Zero;workProcess=0;workProfile=null;workPortalTabKey=null;launch.Reset();securityGate=null;}
  internal static bool RequestStop(){return operation.RequestStop();}
  internal static void Input(Action persistPending,Action input){operation.Input(persistPending,input);}
@@ -41,18 +45,28 @@ internal static partial class Portal {
   return e.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,t)).Cast<AutomationElement>().ToList();
  }
  internal static AutomationElement Id(AutomationElement e,string id){return e==null?null:e.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.AutomationIdProperty,id));}
- internal static List<Tuple<IntPtr,AutomationElement>> Windows(){
-  var result=new List<Tuple<IntPtr,AutomationElement>>();
+ static List<IntPtr> BrowserHandles(){
+  var result=new List<IntPtr>();
    Native.EnumWindows((h,p)=>{
    uint pid;
    Native.GetWindowThreadProcessId(h,out pid);
     try{
-    if(Native.IsWindowVisible(h)&&Process.GetProcessById((int)pid).ProcessName==PortalConfig.Current.BrowserProcess)result.Add(Tuple.Create(h,AutomationElement.FromHandle(h)));
+    if(Native.IsWindowVisible(h)){
+     using(var process=Process.GetProcessById((int)pid))if(process.ProcessName==PortalConfig.Current.BrowserProcess)result.Add(h);
+    }
     }catch(ArgumentException){
     }catch(ElementNotAvailableException){
    }
    return true;
   },IntPtr.Zero);
+  return result;
+ }
+ internal static List<Tuple<IntPtr,AutomationElement>> Windows(){
+  var result=new List<Tuple<IntPtr,AutomationElement>>();
+  foreach(var h in BrowserHandles()){
+   try{result.Add(Tuple.Create(h,AutomationElement.FromHandle(h)));}
+   catch(ArgumentException){}catch(ElementNotAvailableException){}
+  }
   return result;
  }
  static bool IsPortalTab(AutomationElement t){return PortalTabPolicy.IsPortalName(t.Current.Name);}
@@ -83,25 +97,41 @@ internal static partial class Portal {
  static Tuple<IntPtr,AutomationElement> BoundWindow(){
   if(workWindow==IntPtr.Zero)return null;uint pid;Native.GetWindowThreadProcessId(workWindow,out pid);
   if(pid!=workProcess||!Native.IsWindow(workWindow))return null;
-  return Windows().SingleOrDefault(w=>w.Item1==workWindow);
+  if(!Native.IsWindowVisible(workWindow))return null;
+  try{
+   using(var process=Process.GetProcessById((int)pid))if(process.ProcessName!=PortalConfig.Current.BrowserProcess)return null;
+   return Tuple.Create(workWindow,AutomationElement.FromHandle(workWindow));
+  }catch(ArgumentException){return null;}catch(ElementNotAvailableException){return null;}
  }
  static void EnsureWindow(string profile,bool allowCreate){
   CheckCancel();if(workProfile!=profile||BoundWindow()==null){
    if(!allowCreate)throw new SafeFailure("업무 전용 창이 닫혔거나 바뀌었어요. 새 창에서 자동으로 재시도하지 않습니다.");
    if(workProfile!=profile)launch.Reset();
-   launch.PrepareExplicitRetry(Windows().Select(w=>w.Item1));
+   var before=BrowserHandles();launch.PrepareExplicitRetry(before);
    try{
     if(!launch.Pending){
      // Existing browser windows are excluded; a failed request is only retried explicitly.
-     workProfile=profile;workWindow=IntPtr.Zero;workPortalTabKey=null;launch.Begin(Windows().Select(w=>w.Item1));
+     workProfile=profile;workWindow=IntPtr.Zero;workPortalTabKey=null;launch.Begin(before);
      Report("업무 전용 Edge 창을 열고 있어요.");Launch(profile);
     }
+    var elapsed=Stopwatch.StartNew();bool visible=false,extended=false;
     var found=Wait(()=>{
-     var windows=Windows();var candidates=windows.Where(w=>All(w.Item2,ControlType.TabItem).Any(IsPortalTab)).ToList();
-     IntPtr chosen=WindowFlow.NewWindow(candidates.Select(w=>w.Item1),launch.Before);
-     return chosen==IntPtr.Zero?null:candidates.Single(w=>w.Item1==chosen);
-    },30000,"새 업무 창이 준비되지 않았어요. 요청 창이 남아 있으면 닫힌 뒤 업무 시작을 다시 눌러 주세요. 자동으로 창을 반복 생성하지 않습니다.",TraceStage.EDGE_NEW_WINDOW);
-    workWindow=found.Item1;Native.GetWindowThreadProcessId(workWindow,out workProcess);launch.Reset();
+     var handles=BrowserHandles().Where(h=>!launch.Before.Contains(h)).ToArray();
+     if(!visible&&handles.Length>0){visible=true;RunTrace.Record(TraceEvent.EDGE_WINDOW_VISIBLE);}
+     if(!extended&&logonLaunch&&elapsed.ElapsedMilliseconds>=WindowFlow.NormalWaitMs){
+      extended=true;RunTrace.Record(TraceEvent.EDGE_WAIT_EXTENDED);
+      Report("Edge 시작이 늦어지고 있어요. 같은 창에서 업무포털 탭을 기다립니다.");
+     }
+     var candidates=new List<IntPtr>();
+     foreach(var h in handles){
+      CheckCancel();
+      try{if(All(AutomationElement.FromHandle(h),ControlType.TabItem).Any(IsPortalTab))candidates.Add(h);}
+      catch(ArgumentException){if(Native.IsWindow(h))throw;}
+     }
+     var chosen=WindowFlow.NewWindow(candidates,launch.Before);
+     return chosen==IntPtr.Zero?null:Tuple.Create(chosen);
+    },WindowFlow.LaunchWaitMs(logonLaunch),"새 업무 창이 준비되지 않았어요. 요청 창이 남아 있으면 닫힌 뒤 업무 시작을 다시 눌러 주세요. 자동으로 창을 반복 생성하지 않습니다.",TraceStage.EDGE_NEW_WINDOW);
+    CheckCancel();workWindow=found.Item1;Native.GetWindowThreadProcessId(workWindow,out workProcess);launch.Reset();logonLaunch=false;
    }catch{launch.MarkFailed();throw;}
   }
   if(focusReturn!=null){focusReturn.Own(workWindow);ReturnFocus(FocusPoint.EDGE_CREATED_RETURN);}

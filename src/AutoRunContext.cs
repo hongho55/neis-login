@@ -20,6 +20,8 @@ internal static class AutoRunEligibility {
 internal sealed class AutoRunServices {
  internal Func<Settings,string> Validate=s=>AutoRunEligibility.Check(s,()=>Vault.Exists(s.Target));
  internal Func<Settings,bool> Run=s=>Portal.Run(s,false);
+ internal Func<StartupReadinessGate> Readiness=()=>new StartupReadinessGate(StartupReadiness.IsReady);
+ internal int StartupLimitMs=90000;
  internal Action<string> Record=AppState.Record;
  internal Func<bool> LogFailed=()=>AppState.HasLogFailure;
  internal bool TrayVisible=true;
@@ -42,11 +44,13 @@ internal sealed class AutoRunTiming {
 internal sealed class AutoRunContext:ApplicationContext {
  readonly Settings settings;readonly AutoRunServices services;readonly Control dispatcher=new Control{Visible=false};
  readonly AutoRunTiming timing;NotifyIcon tray;Icon trayIcon;ContextMenuStrip menu;ToolStripMenuItem progress,stopItem,settingsItem,startItem;StopHotkeyWindow hotkey;WorkProgressWindow workProgress;
+ System.Windows.Forms.Timer startupTimer;System.Diagnostics.Stopwatch startupClock;StartupReadinessGate startupGate;
  bool running,settingsRequested,disposed,started,resourcesReleased;string lastProgress="자동 실행 준비 중";
  internal bool Running {get{return running;}}
  internal bool ResourcesReleased {get{return resourcesReleased;}}
  internal bool HasMainWindow {get{return MainForm!=null;}}
- internal bool Resident {get{return started&&!running&&!resourcesReleased&&!disposed&&tray!=null;}}
+ internal bool WaitingForStartup {get{return startupTimer!=null;}}
+ internal bool Resident {get{return started&&!WaitingForStartup&&!running&&!resourcesReleased&&!disposed&&tray!=null;}}
  internal AutoRunContext(Settings s):this(s,new AutoRunServices()){}
  internal AutoRunContext(Settings s,AutoRunServices implementation){
   settings=s;services=implementation;timing=new AutoRunTiming(services.Record);
@@ -68,18 +72,37 @@ internal sealed class AutoRunContext:ApplicationContext {
    trayIcon=AppVisuals.CreateIcon();tray=new NotifyIcon{Icon=trayIcon,Text="업무 시작 도우미 · 자동 실행 준비",ContextMenuStrip=menu,Visible=services.TrayVisible};
    AppVisuals.OpenMenuOnClick(tray,menu);tray.DoubleClick+=(o,a)=>RequestSettings();hotkey=new StopHotkeyWindow(RequestStop);
    RunTrace.Record(TraceEvent.TRAY_READY);
-   if(!settings.AutoRunAtLogon){RunTrace.Record(TraceEvent.AUTO_MANUAL_WAIT);Present("프로그램만 열었습니다. 업무 시작을 직접 눌러 주세요.",false);return;}
-   RequestStart();
+   if(!settings.AutoRunAtLogon){RunTrace.Record(TraceEvent.AUTO_MANUAL_WAIT);startItem.Enabled=true;stopItem.Enabled=false;UpdateProgress("프로그램만 열었습니다. 트레이에서 업무 시작을 눌러 주세요.");services.Record("AUTO_MANUAL_WAIT");return;}
+   BeginStartupReadiness();
   }catch(Exception ex){RunTrace.Record(TraceEvent.ERROR,failure:ex);Present(Describe(ex),false);}
  }
- internal void RequestStart(){
+ void BeginStartupReadiness(){
+  startItem.Enabled=true;
+  RunTrace.Record(TraceEvent.AUTO_STARTUP_WAIT,TraceStage.WINDOWS_READY,limitMs:services.StartupLimitMs);UpdateProgress("Windows 시작 환경을 확인하고 있어요.");
+  startupClock=System.Diagnostics.Stopwatch.StartNew();startupGate=services.Readiness();
+  startupTimer=new System.Windows.Forms.Timer{Interval=500};startupTimer.Tick+=(o,e)=>StartupTick();startupTimer.Start();StartupTick();
+ }
+ void StartupTick(){
+  if(!WaitingForStartup||disposed||resourcesReleased||running){StopStartupTimer();return;}
+  long elapsed=startupClock.ElapsedMilliseconds;
+  bool ready=elapsed<services.StartupLimitMs&&startupGate.Observe(elapsed);
+  if(startupClock.ElapsedMilliseconds<services.StartupLimitMs){
+   if(!ready)return;
+   StopStartupTimer();RunTrace.Record(TraceEvent.AUTO_STARTUP_READY);RequestStart(true);return;
+  }
+  StopStartupTimer();RunTrace.Record(TraceEvent.AUTO_STARTUP_DEFERRED);startItem.Enabled=true;stopItem.Enabled=false;
+  UpdateProgress("Windows 시작 준비가 늦어 자동 작업을 보류했어요. 트레이에서 업무 시작을 눌러 주세요.");services.Record("AUTO_STARTUP_DEFERRED");
+ }
+ void StopStartupTimer(){if(startupTimer!=null){startupTimer.Stop();startupTimer.Dispose();startupTimer=null;}startupClock=null;startupGate=null;}
+ internal void RequestStart(bool fromLogon=false){
   if(running||disposed||resourcesReleased)return;
+  StopStartupTimer();
   try{
    RunTrace.Record(TraceEvent.AUTO_PREFLIGHT_BEGIN);string reason=services.Validate(settings);
    if(reason!=null){RunTrace.Record(TraceEvent.AUTO_PREFLIGHT_REJECTED);Present(reason,false);return;}
    RunTrace.Record(TraceEvent.AUTO_PREFLIGHT_ACCEPTED);
    Portal.Report=message=>Post(()=>UpdateProgress(message));Portal.Milestone=timing.Mark;
-   Portal.BeginOperation();running=true;RunTrace.Record(TraceEvent.AUTO_WORK_START);
+   Portal.BeginOperation(fromLogon);running=true;RunTrace.Record(TraceEvent.AUTO_WORK_START);
    startItem.Enabled=false;stopItem.Enabled=true;settingsRequested=false;
    if(services.ProgressVisible){workProgress=new WorkProgressWindow(RequestStop);workProgress.Show();Native.PointerNoticeVisibility=workProgress.SetPointerNoticeVisible;Native.SecurityObservationArea=workProgress.MoveOutsideObservation;}
    UpdateProgress("업무용 Edge를 열고 있어요.");
@@ -97,7 +120,14 @@ internal sealed class AutoRunContext:ApplicationContext {
   progress.Text=text+hint;string tooltip=(hotkey!=null&&hotkey.Registered?"":"단축키 사용 불가 · ")+"업무 도우미 · "+text;tray.Text=tooltip.Length>63?tooltip.Substring(0,63):tooltip;
  }
  internal void RequestStop(){
-  if(!running||disposed)return;RunTrace.Record(TraceEvent.CANCEL_REQUESTED);bool submitted=Portal.RequestStop();
+  if(disposed||resourcesReleased)return;
+  if(WaitingForStartup){
+   StopStartupTimer();RunTrace.Record(TraceEvent.CANCEL_REQUESTED);
+   stopItem.Enabled=false;startItem.Enabled=true;
+   UpdateProgress("자동 시작을 중단했어요. 트레이에서 다시 시작할 수 있어요.");
+   services.Record("AUTO_STARTUP_CANCELLED");return;
+  }
+  if(!running||Portal.Cancelled)return;RunTrace.Record(TraceEvent.CANCEL_REQUESTED);bool submitted=Portal.RequestStop();
   UpdateProgress(submitted?"제출 시작 후 중단 요청 · 이미 시작한 제출은 취소할 수 없음":"중단 요청 · 새 제출은 시작하지 않음");
  }
  internal void RequestSettings(){
@@ -128,7 +158,7 @@ internal sealed class AutoRunContext:ApplicationContext {
   catch(Exception ex){services.Fatal("안내 화면을 열지 못했습니다. 오류 유형: "+ex.GetType().Name+" · 자동 로그인은 다시 실행하지 않습니다.");ExitThread();}
  }
  void ReleaseAutomation(){
-  if(resourcesReleased)return;resourcesReleased=true;Portal.Report=s=>{};Portal.Milestone=s=>{};
+  if(resourcesReleased)return;StopStartupTimer();resourcesReleased=true;Portal.Report=s=>{};Portal.Milestone=s=>{};
   Native.PointerNoticeVisibility=visible=>{};Native.SecurityObservationArea=area=>{};
   if(workProgress!=null){workProgress.Finish();workProgress=null;}
    if(tray!=null){

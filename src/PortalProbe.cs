@@ -46,7 +46,7 @@ internal static partial class Portal {
      try{
      var row=CertificateRow(c,s);
      certificateMatched=true;
-     certificateSelected=(row.Current.Name??"").StartsWith("선택됨");
+     certificateSelected=RowSelected(row)==true;
      object selection;
      rowSelectable=row.TryGetCurrentPattern(SelectionItemPattern.Pattern,out selection);
      }catch(SafeFailure){
@@ -79,7 +79,7 @@ internal static partial class Portal {
   }finally{focusReturn=null;}
  }
  internal static object BackgroundOnce(Settings s,long hwnd){
-  if(s.CertStorageConfigured||s.RegistrationPending)throw new SafeFailure("저장 위치를 등록한 인증서는 정상 업무 시작으로 진행해 주세요. 이 별도 진단은 암호를 입력하지 않습니다.");
+  if(s.CertStorageConfigured||s.RegistrationPending||!String.IsNullOrEmpty(s.CertSha256))throw new SafeFailure("저장 위치를 등록한 인증서는 정상 업무 시작으로 진행해 주세요. 이 별도 진단은 암호를 입력하지 않습니다.");
   BindProbeWindow(s,hwnd);var c=WaitSecurity(s.Profile);Validate(c,LoginPath,false);
   if(s.PendingAttempt)throw new SafeFailure("이전 입력 결과가 미확인이라 백그라운드 시험을 시작하지 않았어요.");
   if(!Vault.Exists(s.Target))throw new SafeFailure("현재 Windows 사용자에게 등록된 암호가 없어요. 시험하지 않습니다.");

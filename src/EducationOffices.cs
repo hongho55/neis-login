@@ -13,10 +13,10 @@ internal sealed class EducationOffice {
  public override string ToString(){return Name;}
 }
 internal sealed class OfficeRegistration {
- public string User="",Expiry="",Issuer="",Media=CertificateStorage.HardDisk,Drive="";
+ public string User="",Expiry="",Issuer="",Sha256="",Media=CertificateStorage.HardDisk,Drive="";
  public bool Verified,Pending,Configured,RegistrationPending;
- internal static OfficeRegistration Capture(Settings s){return new OfficeRegistration{User=s.CertUser,Expiry=s.CertExpiry,Issuer=s.CertIssuer,Media=s.CertMedia,Drive=s.CertDrive,Verified=s.Verified,Pending=s.PendingAttempt,Configured=s.CertStorageConfigured,RegistrationPending=s.RegistrationPending};}
- internal void Restore(Settings s){s.CertUser=User;s.CertExpiry=Expiry;s.CertIssuer=Issuer;s.CertMedia=Media;s.CertDrive=Drive;s.Verified=Verified;s.PendingAttempt=Pending;s.CertStorageConfigured=Configured;s.RegistrationPending=RegistrationPending;}
+ internal static OfficeRegistration Capture(Settings s){return new OfficeRegistration{User=s.CertUser,Expiry=s.CertExpiry,Issuer=s.CertIssuer,Sha256=s.CertSha256,Media=s.CertMedia,Drive=s.CertDrive,Verified=s.Verified,Pending=s.PendingAttempt,Configured=s.CertStorageConfigured,RegistrationPending=s.RegistrationPending};}
+ internal void Restore(Settings s){s.CertUser=User;s.CertExpiry=Expiry;s.CertIssuer=Issuer;s.CertSha256=Sha256;s.CertMedia=Media;s.CertDrive=Drive;s.Verified=Verified;s.PendingAttempt=Pending;s.CertStorageConfigured=Configured;s.RegistrationPending=RegistrationPending;}
 }
 internal static class EducationOffices {
  internal static readonly EducationOffice[] All={

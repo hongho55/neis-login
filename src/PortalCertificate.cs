@@ -73,14 +73,7 @@ internal static partial class Portal {
    var certificate=CertificateRowData.Parse(All(row,ControlType.DataItem).Select(cell=>cell.Current.Name).ToArray());
    if(certificate!=null)result.Add(certificate);
   }
-  return result.GroupBy(x=>x.ToString()).Select(g=>g.First()).ToList();
- }
- static List<AutomationElement> MatchingCertificateRows(AutomationElement list,Settings s){
-   return All(list,ControlType.DataItem).Where(r=>{
-   var n=All(r,ControlType.DataItem).Select(x=>(x.Current.Name??"").Trim()).ToList();
-   return n.Contains(s.CertUser)&&n.Contains(s.CertExpiry)&&n.Contains(s.CertIssuer);
-  }).GroupBy(r=>CertificateRowData.IdentityKey(All(r,ControlType.DataItem).Select(x=>(x.Current.Name??"").Trim()).ToArray()))
-    .Select(g=>g.OrderByDescending(r=>(r.Current.Name??"").StartsWith("선택됨")).First()).ToList();
+  return result.GroupBy(x=>new{x.User,x.Expiry,x.Issuer}).Select(g=>g.First()).ToList();
  }
  static PortalContext WaitRegisteredCertificate(Settings s,PortalContext initial){
   Report("인증서 목록을 불러오는 중 · 등록한 인증서 확인 대기");
@@ -88,20 +81,8 @@ internal static partial class Portal {
    var c=Locate(s.Profile);if(c==null){if(BoundWindow()==null)throw new SafeFailure("확인 중인 업무 창이 닫혔거나 바뀌었습니다. 다른 창에 입력하지 않습니다.");return null;}
    if(c.Hwnd!=initial.Hwnd)throw new SafeFailure("확인 중인 업무 창이 바뀌었습니다. 다른 창에 입력하지 않습니다.");
    Validate(c,LoginPath,false);if(!SecurityReady(c))return null;var dialog=Dialog(c);if(dialog==null||dialog.Current.IsOffscreen)return null;var list=Id(dialog,"kc_cert_list");if(list==null)return null;
-   var matches=MatchingCertificateRows(list,s);
-   if(matches.Count>1)throw new SafeFailure("등록 정보가 서로 다른 인증서로 여러 개 표시됩니다. 임의 선택하지 않고 중단합니다.");
-   return matches.Count==1?c:null;
+   return ReadCertificatesFromList(list,true).Any(row=>row.Matches(s))?c:null;
   },15000,"목록에서 등록한 이름·만료일·발급자가 일치하는 인증서를 확인하지 못했습니다. 인증서 위치와 표시된 목록을 확인해 주세요. 암호는 입력하지 않았습니다.",TraceStage.REGISTERED_CERTIFICATE);
- }
- internal static AutomationElement CertificateRow(PortalContext c,Settings s){
-  var list=Id(Dialog(c),"kc_cert_list");if(list==null)throw new SafeFailure("인증서 목록이 없어졌습니다.");
-  var matches=MatchingCertificateRows(list,s);
-  if(matches.Count==0)throw new SafeFailure(ReadCertificatesFromList(list).Count==0?"인증서 목록 행이 아직 준비되지 않았습니다. 암호를 입력하지 않습니다.":"현재 목록에 등록 정보가 일치하는 인증서가 보이지 않습니다. 인증서 위치를 확인해 주세요.");
-  if(matches.Count>1)throw new SafeFailure("등록 정보가 서로 다른 인증서로 여러 개 표시됩니다. 임의 선택하지 않습니다.");return matches[0];
- }
- internal static void ConfirmSelectedCertificate(PortalContext c,Settings s){
-  var row=CertificateRow(c,s);
-  if(!(row.Current.Name??"").StartsWith("선택됨"))throw new SafeFailure("등록한 인증서가 선택된 상태인지 확인하지 못했습니다. 암호 입력·제출을 중단합니다.");
  }
   internal static AutomationElement Password(PortalContext c){
   var d=Dialog(c);

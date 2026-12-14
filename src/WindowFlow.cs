@@ -4,6 +4,8 @@ using System.Linq;
 
 // Policy tests use fake handles; they never activate windows or read credentials.
 internal static class WindowFlow {
+ internal const int NormalWaitMs=30000;
+ internal static int LaunchWaitMs(bool atLogon){return atLogon?75000:NormalWaitMs;}
  internal static string LaunchArguments(string profile,string url){
   if(profile!="Default"&&!System.Text.RegularExpressions.Regex.IsMatch(profile??"",@"^Profile \d+$"))throw new SafeFailure("Edge 프로필 설정이 올바르지 않습니다.");
   return "--new-window --profile-directory=\""+profile+"\" "+url;

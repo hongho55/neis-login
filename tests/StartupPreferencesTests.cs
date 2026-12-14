@@ -8,7 +8,7 @@ using System.Web.Script.Serialization;
 internal static class StartupPreferencesTests {
  internal static int TrayChild(){
   bool before=false,visible=false,menuOpened=false,controls=false,timedOut=false;NotifyIcon watched=null;int disposed=0;AutoRunContext context=null;
-  var services=new AutoRunServices{TrayVisible=true,Record=s=>{},LogFailed=()=>false,Fatal=s=>{},Validate=s=>{var icon=(NotifyIcon)typeof(AutoRunContext).GetField("tray",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(context);before=icon!=null&&icon.Visible&&!context.HasMainWindow;return "TEST_SETUP_REQUIRED";},Run=s=>{throw new Exception("preflight denied");},CreateMain=(s,message,open)=>{
+  var services=new AutoRunServices{Readiness=()=>new StartupReadinessGate(()=>true,0),TrayVisible=true,Record=s=>{},LogFailed=()=>false,Fatal=s=>{},Validate=s=>{var icon=(NotifyIcon)typeof(AutoRunContext).GetField("tray",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(context);before=icon!=null&&icon.Visible&&!context.HasMainWindow;return "TEST_SETUP_REQUIRED";},Run=s=>{throw new Exception("preflight denied");},CreateMain=(s,message,open)=>{
    var form=new MainWindow(new Settings{AutoRunAtLogon=false},()=>{}){Opacity=0,ShowInTaskbar=false};
    form.Shown+=(o,e)=>form.BeginInvoke((Action)(()=>{
     watched=(NotifyIcon)typeof(MainWindow).GetField("tray",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(form);visible=watched!=null&&watched.Visible;watched.Disposed+=(a,b)=>disposed++;

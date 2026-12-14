@@ -12,7 +12,7 @@ using System.Windows.Forms;
 internal static class QuietModeTests {
  internal static int HiddenGuideChild(){
   bool visible=false;int work=0;
-  var services=new AutoRunServices{Validate=s=>"TEST_SETUP_REQUIRED",TrayVisible=false,Record=s=>{},Run=s=>{work++;return true;},Fatal=s=>{},CreateMain=(s,message,open)=>{
+  var services=new AutoRunServices{Readiness=()=>new StartupReadinessGate(()=>true,0),Validate=s=>"TEST_SETUP_REQUIRED",TrayVisible=false,Record=s=>{},Run=s=>{work++;return true;},Fatal=s=>{},CreateMain=(s,message,open)=>{
    var form=new Form{ShowInTaskbar=false,Opacity=0,StartPosition=FormStartPosition.Manual,Location=new Point(-32000,-32000)};
    form.HandleCreated+=(o,e)=>form.BeginInvoke((Action)(()=>{visible=IsWindowVisible(form.Handle);form.Close();}));return form;
   }};
@@ -32,16 +32,19 @@ internal static class QuietModeTests {
  [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr hwnd);
  [DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr hwnd,uint message,IntPtr w,IntPtr l);
  static Settings Ready(){return new Settings{Verified=true,CertUser="TEST_ONLY",CertIssuer="TEST_ONLY",CertExpiry="2099-12-31"};}
- static Result Execute(Settings settings,Func<Settings,string> validate,Func<Settings,Result,bool> work,Action<AutoRunContext,Result> tick=null,bool logFailed=false,bool factoryFails=false,bool visibleTray=false,bool showProgress=false){
+ static Result Execute(Settings settings,Func<Settings,string> validate,Func<Settings,Result,bool> work,Action<AutoRunContext,Result> tick=null,bool logFailed=false,bool factoryFails=false,bool visibleTray=false,bool showProgress=false,Func<bool> readiness=null,int startupLimit=90000){
   var result=new Result();AutoRunContext context=null;
-  var services=new AutoRunServices{
-   Validate=validate,LogFailed=()=>logFailed,TrayVisible=visibleTray,ProgressVisible=showProgress,
+  var services=new AutoRunServices{Readiness=()=>new StartupReadinessGate(()=>true,0),
+   StartupLimitMs=startupLimit,Validate=validate,LogFailed=()=>logFailed,TrayVisible=visibleTray,ProgressVisible=showProgress,
    Run=s=>{result.Work++;result.HasMainDuringWork=context.HasMainWindow;try{return work(s,result);}finally{result.WorkerDone=true;}},
    Record=code=>result.Records.Add(code),Fatal=message=>result.Fatal++,
    CreateMain=(s,message,open)=>{result.Forms++;result.Notice=message;result.SettingsOpened=open;if(factoryFails)throw new InvalidOperationException("injected guide failure");return new Guide();}
   };
+  if(readiness!=null)services.Readiness=()=>new StartupReadinessGate(readiness,0);
   using(context=new AutoRunContext(settings,services))using(var timer=new System.Windows.Forms.Timer{Interval=10})using(var timeout=new System.Windows.Forms.Timer{Interval=5000}){
-   timer.Tick+=(o,e)=>{if(tick!=null)tick(context,result);if(context.Resident&&result.Records.Contains("AUTO_SUCCESS")){result.ResidentAfterSuccess=true;context.ExitThread();}};
+   timer.Tick+=(o,e)=>{if(tick!=null)tick(context,result);if(!context.Resident)return;
+    if(result.Records.Contains("AUTO_SUCCESS")){result.ResidentAfterSuccess=true;context.ExitThread();}
+    else if(result.Records.Any(code=>code=="AUTO_MANUAL_WAIT"||code=="AUTO_STARTUP_DEFERRED"||code=="AUTO_STARTUP_CANCELLED"))context.ExitThread();};
    timeout.Tick+=(o,e)=>{result.TimedOut=true;timeout.Stop();context.RequestStop();if(!context.Running)context.ExitThread();};
    timer.Start();timeout.Start();Application.Run(context);timer.Stop();timeout.Stop();result.Released=context.ResourcesReleased;
   }
@@ -99,8 +102,17 @@ internal static class QuietModeTests {
   check(pendingResult.Forms==1&&pendingResult.Work==0&&pending.PendingAttempt,"quiet/pending preserved while showing guidance");
   var manualState=new Settings{AutoRunAtLogon=false,PendingAttempt=true};int validated=0;
   var manual=Execute(manualState,s=>{validated++;throw new Exception("manual mode must not validate credentials");},(s,r)=>{throw new Exception("manual mode must not start browser");});
-  check(manual.Forms==1&&manual.Work==0&&validated==0&&manual.Notice.Contains("직접"),"startup/program-only mode opens guidance without credential validation or browser work");
+  check(manual.Forms==0&&manual.Work==0&&validated==0&&manual.Records.Contains("AUTO_MANUAL_WAIT"),"startup/program-only mode keeps a tray-only wait without credential validation or browser work");
   check(manualState.PendingAttempt&&!manualState.AutoRunAtLogon&&manual.Released,"startup/program-only mode preserves unresolved attempt and releases auto resources");
+  int preflight=0;
+  var offline=Execute(Ready(),s=>{preflight++;return null;},(s,r)=>true,readiness:()=>false,startupLimit:1);
+  check(offline.Work==0&&preflight==0&&offline.Records.Contains("AUTO_STARTUP_DEFERRED")&&offline.Forms==0,"startup/offline deadline defers to tray without launching or validating");
+  var aborted=Execute(Ready(),s=>{preflight++;return null;},(s,r)=>true,(ctx,r)=>{if(ctx.WaitingForStartup)ctx.RequestStop();},readiness:()=>false);
+  check(aborted.Work==0&&preflight==0&&aborted.Records.Contains("AUTO_STARTUP_CANCELLED"),"startup/stop during readiness cancels pending automatic work");
+  var bypass=Execute(Ready(),s=>null,(s,r)=>true,(ctx,r)=>{if(ctx.WaitingForStartup)ctx.RequestStart();},readiness:()=>false);
+  check(bypass.Work==1&&bypass.ResidentAfterSuccess,"startup/explicit tray command cancels initial timer and runs once");
+  var preferences=Execute(Ready(),s=>null,(s,r)=>true,(ctx,r)=>{if(ctx.WaitingForStartup)ctx.RequestSettings();},readiness:()=>false);
+  check(preferences.Work==0&&preferences.SettingsOpened&&preferences.Released,"startup/settings during wait cancels startup without work");
   var failed=Execute(Ready(),s=>null,(s,r)=>{throw new SafeFailure("INJECTED_WORK_FAILURE");});
   check(failed.Work==1&&failed.Forms==1&&failed.Notice.Contains("INJECTED_WORK_FAILURE")&&failed.Released,"quiet/error opens guidance after resource cleanup");
   check(!failed.Records.Contains("AUTO_SUCCESS"),"quiet/error never records success or retries");

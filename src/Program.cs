@@ -13,7 +13,7 @@ using System.Runtime.InteropServices;
 
 internal sealed class Settings {
  public string Profile="Default",CertUser="",CertExpiry="",CertIssuer="";
- public string OfficeCode="";
+ public string OfficeCode="",CertSha256="";
  public System.Collections.Generic.Dictionary<string,OfficeRegistration> OfficeRegistrations=new System.Collections.Generic.Dictionary<string,OfficeRegistration>();
  public bool OpenNeis=true,OpenKedu=true,StartAtLogon=false,Verified=false,PendingAttempt=false;
  public bool AutoRunAtLogon=true;
@@ -22,7 +22,7 @@ internal sealed class Settings {
  public static string Root {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"TeacherWorkStart");}}
  public static string FilePath {get{return Path.Combine(Root,"settings.json");}}
   [ScriptIgnore] public string Target {get{using(var hash=SHA256.Create()){
-  var b=hash.ComputeHash(Encoding.UTF8.GetBytes(EducationOffices.Origin(this)+"\n"+CertUser+"\n"+CertExpiry+"\n"+CertIssuer));
+  var b=hash.ComputeHash(Encoding.UTF8.GetBytes(EducationOffices.Origin(this)+"\n"+CertUser+"\n"+CertExpiry+"\n"+CertIssuer+(String.IsNullOrEmpty(CertSha256)?"":"\n"+CertSha256)));
   return "TeacherWorkStart/gwe/"+BitConverter.ToString(b).Replace("-","");
  }
  }}
@@ -89,10 +89,10 @@ internal sealed class RegisterDialog:Form {
   MaximizeBox=false;
   MinimizeBox=false;
   Font=new System.Drawing.Font("맑은 고딕",10);
-  Controls.Add(new Label{Text="인증서를 확인했어요. 본인 이름·만료일·발급자를 확인하세요.\n선택한 업무포털에서 사용할 암호를 아래 두 칸에 입력해 주세요.",Left=22,Top=18,Width=560,Height=55});
+  Controls.Add(new Label{Text="인증서를 확인했어요. 이름·만료일과 지문 앞자리를 확인하세요.\n선택한 업무포털에서 사용할 암호를 아래 두 칸에 입력해 주세요.",Left=22,Top=18,Width=560,Height=55});
   Controls.Add(new Label{Text="저장 위치: "+location.Display,Left=22,Top=78,Width=555,Height=26,ForeColor=System.Drawing.Color.FromArgb(31,91,163)});
   certificates.SetBounds(22,110,555,32);
-  certificates.DropDownStyle=ComboBoxStyle.DropDownList;
+  certificates.DropDownStyle=ComboBoxStyle.DropDownList;certificates.DropDownWidth=710;
   foreach(var c in certs)certificates.Items.Add(c);
   if(certs.Count==1)certificates.SelectedIndex=0;
   Controls.Add(certificates);
@@ -114,7 +114,7 @@ internal sealed class RegisterDialog:Form {
   validateLocation();validateCertificate(cert);
   using(var a=first.SecurePassword)using(var b=second.SecurePassword){if(a.Length==0||!Vault.Equal(a,b))throw new SafeFailure("암호 두 칸의 입력이 일치하는지 확인해 주세요.");
    string oldTarget=settings.Target;string oldUser=settings.CertUser;
-   var candidate=new Settings{OfficeCode=settings.OfficeCode,CertUser=cert.User,CertExpiry=cert.Expiry,CertIssuer=cert.Issuer};
+   var candidate=new Settings{OfficeCode=settings.OfficeCode,CertUser=cert.User,CertExpiry=cert.Expiry,CertIssuer=cert.Issuer,CertSha256=cert.Hash};
    CertificateRegistration.Commit(settings,cert,location,()=>{validateLocation();validateCertificate(cert);},settings.Save,()=>Vault.Save(candidate.Target,cert.User,a));
    if(oldUser!=""&&oldTarget!=settings.Target)try{Vault.Remove(oldTarget);}catch(SafeFailure){AppState.Record("OLD_CREDENTIAL_CLEANUP_INCOMPLETE");}
   }
@@ -305,14 +305,14 @@ internal sealed class MainWindow:Form {
  internal void BeginSetup(){if(busy)return;step=SetupStep.Welcome;UpdateGuide();SetStatus("안내에 따라 한 단계씩 진행해 주세요.");}
  void RefreshCertificate(){
   string position="";try{if(settings.CertStorageConfigured)position=" · "+CertificateStorage.From(settings).Display;}catch(SafeFailure){position=" · 위치 확인 필요";}
-  cert.Text=settings.CertUser==""?"인증서는 안내 2단계에서 등록합니다.":"인증서: "+settings.CertUser+" · "+settings.CertExpiry+position;
+  cert.Text=settings.CertUser==""?"인증서는 안내 2단계에서 등록합니다.":"인증서: "+settings.CertUser+" · "+settings.CertExpiry+position+(String.IsNullOrEmpty(settings.CertSha256)?"":" · 지문 등록됨");
   startupNote.Text=DescribeStartup();
  }
   string DescribeStartup(){
    try{
    var c=Autostart.Controller;
    if(c.NeedsDelayUpdate)return "이전 즉시 실행 등록 · 켜기를 누르면 10초 지연을 적용해요.";
-   if(c.IsFast)return settings.AutoRunAtLogon?"자동 시작 켜짐 · 로그온 10초 뒤 로그인·업무 시작":"자동 시작 켜짐 · 로그온 10초 뒤 도우미만 열기";
+   if(c.IsFast)return settings.AutoRunAtLogon?"자동 시작 켜짐 · Windows 준비 후 로그인·업무 시작":"자동 시작 켜짐 · 로그온 후 트레이에서 대기";
    if(c.HasTask||StartupRegistration.HasEntry)return "확인이 필요한 시작 항목이 있어요. 자동 시작 설정을 확인하세요.";
    return "자동 시작 꺼짐 · 필요하면 설정에서 켜 주세요.";
    }catch(Exception){
@@ -395,7 +395,7 @@ internal sealed class MainWindow:Form {
   if(location==null){Invoke((Action)(()=>SetStatus("저장 위치 선택을 취소했어요. 기존 등록은 유지합니다.")));return;}
   PreparedCertificateStorage prepared;System.Collections.Generic.List<CertificateInfo> certs;
   Invoke((Action)(()=>Hide()));
-  try{prepared=Portal.SelectCertificateStorage(c,location);certs=Portal.Certificates(prepared.Context,true);}
+  try{prepared=Portal.SelectCertificateStorage(c,location);certs=CertificateIdentity.Choices(Portal.Certificates(prepared.Context,true),CertificateIdentity.Load(location));}
   finally{Invoke((Action)(()=>Show()));}
    Invoke((Action)(()=>{
    Activate();
@@ -454,7 +454,7 @@ internal sealed class MainWindow:Form {
     remove.Click+=(o,e)=>{
      if(MessageBox.Show(dialog,"이 도우미가 저장한 인증서 암호만 삭제할까요?",Text,MessageBoxButtons.YesNo)==DialogResult.Yes){
      Vault.Remove(settings.Target);
-     settings.CertUser=settings.CertExpiry=settings.CertIssuer="";
+     settings.CertUser=settings.CertExpiry=settings.CertIssuer=settings.CertSha256="";
      settings.Verified=false;
      settings.PendingAttempt=false;
      settings.CertMedia=CertificateStorage.HardDisk;

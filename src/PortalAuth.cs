@@ -26,38 +26,33 @@ internal static partial class Portal {
   focusReturn.Own(HelperWindow);
   try{return RunCore(s,test,direct);}finally{try{if(focusReturn!=null)ReturnFocus(FocusPoint.RUN_FINALLY_RETURN);}finally{focusReturn=null;}}
  }
+ static void RecheckIdentity(Settings s){
+  if(!String.IsNullOrEmpty(s.CertSha256)){
+   var current=CertificateIdentity.Verify(s,CertificateStorage.From(s));
+   if(equivalentRows&&current.RequiresDetails)throw new SafeFailure("공개 인증서 목록이 변경되었습니다. 작업을 중단합니다.");
+  }
+ }
  static void AuthenticateDirect(Settings s,PortalContext c,PreparedCertificateStorage storage=null){
   Validate(c,LoginPath,false);bool foreground=Native.EnsureForeground(c.Hwnd,FocusPoint.AUTHENTICATE_REQUEST,workProcess);
   c=WaitSecurity(s.Profile);
-  Validate(c,LoginPath,false);var row=CertificateRow(c,s);
-  var password=Password(c);object pattern;
-  if(!password.TryGetCurrentPattern(ValuePattern.Pattern,out pattern)||((ValuePattern)pattern).Current.IsReadOnly)throw new SafeFailure("암호칸 직접 입력을 사용할 수 없습니다. 다른 방식으로 자동 재시도하지 않습니다.");
-  var value=(ValuePattern)pattern;
+  Validate(c,LoginPath,false);object pattern;
   Report("등록한 인증서로 로그인 중입니다. 잠시만 기다려 주세요.");
   if(!foreground)ForegroundTrace.Sample(c.Hwnd,FocusPoint.DIRECT_CONTROL_FALLBACK);
-  if(!(row.Current.Name??"").StartsWith("선택됨")){
-   FreshSecurity(c);
-   object selection;if(row.TryGetCurrentPattern(SelectionItemPattern.Pattern,out selection))((SelectionItemPattern)selection).Select();
-   else if(row.TryGetCurrentPattern(InvokePattern.Pattern,out selection))((InvokePattern)selection).Invoke();
-   else throw new SafeFailure("등록 인증서 직접 선택이 지원되지 않습니다. 암호를 입력하지 않습니다.");
-  }
-  c=WaitSecurity(s.Profile);
+  ConfirmSelectedCertificate(c,s);
   // Selection can rebuild the dialog. Acquire all input/submission elements again before input.
-  password=Password(c);
+  var password=Password(c);
   if(!password.TryGetCurrentPattern(ValuePattern.Pattern,out pattern)||((ValuePattern)pattern).Current.IsReadOnly)throw new SafeFailure("선택 후 암호 입력칸을 검증하지 못했습니다.");
-  value=(ValuePattern)pattern;
+  var value=(ValuePattern)pattern;
   object confirmation;if(!Confirmation(c).TryGetCurrentPattern(InvokePattern.Pattern,out confirmation))throw new SafeFailure("확인 버튼의 직접 실행 기능을 확인하지 못했습니다. 암호를 입력하지 않습니다.");
    Action guard=()=>{
    CheckCancel();
    FinalAuthenticationGuard(c,s,password);
    if(storage!=null)ValidatePreparedStorage(storage);
-   Validate(c,LoginPath,false);
-   ConfirmSelectedCertificate(c,s);
-   if(!Automation.Compare(password,Password(c))||value.Current.IsReadOnly||!password.Current.IsEnabled)throw new SafeFailure("암호 입력 대상 또는 인증서가 바뀌었습니다. 재입력하지 않습니다.");
+   if(value.Current.IsReadOnly||!password.Current.IsEnabled)throw new SafeFailure("암호 입력 대상 또는 인증서가 바뀌었습니다. 재입력하지 않습니다.");
   };
   try{
-   guard();Input(()=>{s.PendingAttempt=true;s.Save();},()=>{AppState.Record("DIRECT_ELEMENT_INPUT_STARTED");Vault.SetDirect(s.Target,secret=>value.SetValue(secret),guard);guard();});
-   guard();
+   RecheckIdentity(s);guard();Input(()=>{s.PendingAttempt=true;s.Save();},()=>{AppState.Record("DIRECT_ELEMENT_INPUT_STARTED");Vault.SetDirect(s.Target,secret=>value.SetValue(secret),guard);guard();});
+   RecheckIdentity(s);guard();
    SubmitOnce(()=>{guard();var current=Confirmation(FreshSecurity(c));object invoke;if(!current.TryGetCurrentPattern(InvokePattern.Pattern,out invoke))throw new SafeFailure("제출 직전 확인 버튼이 바뀌었습니다.");AppState.Record("DIRECT_ELEMENT_SUBMIT_ONCE");CheckCancel();((InvokePattern)invoke).Invoke();});
   }finally{if(focusReturn!=null)ReturnFocus(FocusPoint.AUTH_INPUT_FINALLY_RETURN);}
   Report("로그인 응답 확인 중 · 자동으로 다시 제출하지 않습니다.");
@@ -84,13 +79,14 @@ internal static partial class Portal {
    c=Prepare(s.Profile,false,s,!s.CertStorageConfigured);
    if(s.CertStorageConfigured){storage=SelectCertificateStorage(c,location);c=storage.Context;}
    c=WaitRegisteredCertificate(s,c);
+   c=SelectRegisteredCertificate(s,c,location,storage);
    Milestone("CERTIFICATE_READY");
    RunTrace.Record(TraceEvent.AUTHENTICATION_BEGIN,TraceStage.AUTHENTICATION);
    if(direct)AuthenticateDirect(s,c,storage);
    else {
    Report("암호 입력·제출 동안 업무 창을 잠시 앞으로 가져옵니다.");c=EnsurePortal(s.Profile,true,false);Validate(c,LoginPath,true);
    c=WaitSecurity(s.Profile);
-   var row=CertificateRow(c,s);Native.Click(row,c.Hwnd,workProcess);Thread.Sleep(250);
+   ConfirmSelectedCertificate(c,s);
    c=Wait(()=>Locate(s.Profile),5000,"업무포털 대상이 바뀌었습니다.");Validate(c,LoginPath,true);ConfirmSelectedCertificate(c,s);
    c=WaitSecurity(s.Profile);var password=Password(c);FreshSecurity(c);password.SetFocus();Thread.Sleep(150);
     Action guard=()=>{
@@ -102,7 +98,7 @@ internal static partial class Portal {
     if(!Automation.Compare(focused,password)||!focused.Current.IsPassword)throw new SafeFailure("암호 입력 대상의 포커스가 바뀌었습니다. 즉시 중단했습니다.");
    };
    Validate(c,LoginPath,true);
-   guard();
+   RecheckIdentity(s);guard();
     Input(()=>{
     s.PendingAttempt=true;
     s.Save();
@@ -115,7 +111,7 @@ internal static partial class Portal {
    ConfirmSelectedCertificate(c,s);
    var buttons=All(Dialog(c),ControlType.Button).Where(e=>e.Current.Name=="확인"&&!e.Current.IsOffscreen&&e.Current.IsEnabled).ToList();
    if(buttons.Count!=1)throw new SafeFailure("확인 버튼을 하나로 찾지 못했습니다. 제출하지 않습니다.");
-   guard();
+   RecheckIdentity(s);guard();
    SubmitOnce(()=>{guard();var current=Confirmation(FreshSecurity(c));Report("로그인 1회 제출. 응답 확인 중");Native.Click(current,c.Hwnd,workProcess);});
    if(focusReturn!=null)ReturnFocus(FocusPoint.AUTH_INPUT_FINALLY_RETURN);
    c=Wait(()=>{var x=Locate(s.Profile);return x!=null&&x.Path==MainPath&&Id(x.Doc,"btn-logout")!=null?x:null;},45000,"로그인 성공을 확인하지 못했습니다. 입력 불허·암호 오류·응답 지연 등은 화면에서 구분해 주세요. 재제출하지 않았습니다.");

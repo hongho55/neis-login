@@ -29,6 +29,7 @@ internal static partial class Portal {
   return OpenForSetup(profile);
  }
  internal static PreparedCertificateStorage SelectCertificateStorage(PortalContext initial,CertificateStorage location){
+  RunTrace.Record(TraceEvent.CERTIFICATE_CHECK_BEGIN,TraceStage.CERTIFICATE_STORAGE);
   CheckCancel();Validate(initial,LoginPath,false);
   initial=WaitSecurity(workProfile);
   var dialog=Dialog(initial);if(dialog==null||dialog.Current.IsOffscreen)throw new SafeFailure("먼저 업무포털에서 인증서창을 열어 주세요.");
@@ -61,7 +62,7 @@ internal static partial class Portal {
    var keys=StorageRows(current);if(!fresh.Ready(keys))return null;
    return new PreparedCertificateStorage{Context=current,Location=location,DocumentKey=RuntimeKey(current.Doc),Rows=new HashSet<string>(keys),MediaDirect=mediaDirect,DriveDirect=driveDirect};
   },20000,"선택한 저장 위치의 새 인증서 목록을 확인하지 못했습니다. 이전 목록으로 암호를 입력하거나 다른 위치로 대신 진행하지 않습니다.");
-  ValidatePreparedStorage(prepared);return prepared;
+  ValidatePreparedStorage(prepared);RunTrace.Record(TraceEvent.CERTIFICATE_CHECK_COMPLETE,TraceStage.CERTIFICATE_STORAGE);return prepared;
  }
  internal static void ValidatePreparedStorage(PreparedCertificateStorage prepared,bool requireSecurity=true){
   CheckCancel();var current=Locate(workProfile);
@@ -72,8 +73,9 @@ internal static partial class Portal {
  }
  internal static void ValidatePreparedCertificate(PreparedCertificateStorage prepared,CertificateInfo certificate){
   ValidatePreparedStorage(prepared,false);var current=Locate(workProfile);var list=Id(Dialog(current),"kc_cert_list");
+  if(certificate.Hash!="")CertificateIdentity.Resolve(CertificateIdentity.Load(prepared.Location),certificate,certificate.Hash);
   var selected=new Settings{CertUser=certificate.User,CertExpiry=certificate.Expiry,CertIssuer=certificate.Issuer};
-  if(list==null||MatchingCertificateRows(list,selected).Count!=1)throw new SafeFailure("선택한 인증서 정보가 바뀌었거나 중복되어 저장하지 않았습니다. 다시 확인해 주세요.");
+  if(list==null||!ReadCertificatesFromList(list,true).Any(row=>row.Matches(selected)))throw new SafeFailure("선택한 인증서 정보가 바뀌었거나 중복되어 저장하지 않았습니다. 다시 확인해 주세요.");
  }
  internal static object StorageViewFacts(PortalContext current){
   Validate(current,LoginPath,false);var dialog=Dialog(current);var list=dialog==null?null:Id(dialog,"kc_cert_list");

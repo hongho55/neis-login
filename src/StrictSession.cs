@@ -111,7 +111,7 @@ internal sealed class StrictSession:IDisposable {
   Stage("SELECT_CERTIFICATE");context=Portal.WaitSecurity(settings.Profile);var row=Portal.CertificateRow(context,settings);object p;Portal.GuardPortalAction(hwnd);
   if(row.TryGetCurrentPattern(SelectionItemPattern.Pattern,out p)){((SelectionItemPattern)p).Select();selectionMethod="SelectionItemPattern.Select";}
   else if(row.TryGetCurrentPattern(InvokePattern.Pattern,out p)){((InvokePattern)p).Invoke();selectionMethod="InvokePattern.Invoke";}
-  else {selectionMethod="UIA-direct-selection-unavailable";Save();return new {directSelectionSupported=false,alreadySelected=(row.Current.Name??"").StartsWith("선택됨"),domSelectionRequired=true};}
+  else {selectionMethod="UIA-direct-selection-unavailable";Save();return new {directSelectionSupported=false,alreadySelected=Portal.RowSelected(row)==true,domSelectionRequired=true};}
   Portal.ConfirmSelectedCertificate(context,settings);selected=true;Done(selectionMethod);return new {directSelectionSupported=true,selected=true};
  }
   void VerifyDom(){
@@ -124,7 +124,7 @@ internal sealed class StrictSession:IDisposable {
  }
  void Login(){
   OperationSafety.RequireResolved(settings.PendingAttempt);
-  if(settings.CertStorageConfigured||settings.RegistrationPending)throw new SafeFailure("저장 위치를 등록한 인증서는 정상 업무 시작으로 진행해 주세요. 이 별도 진단은 암호를 입력하지 않습니다.");
+  if(settings.CertStorageConfigured||settings.RegistrationPending||!String.IsNullOrEmpty(settings.CertSha256))throw new SafeFailure("저장 위치를 등록한 인증서는 정상 업무 시작으로 진행해 주세요. 이 별도 진단은 암호를 입력하지 않습니다.");
   if(attempted||!freshDialog||!selected)throw new SafeFailure("새 인증서창과 선택 확인이 필요하며 로그인은 한 번만 시도합니다.");
   context=Portal.WaitSecurity(settings.Profile);Portal.Validate(context,Portal.LoginPath,false);Portal.ConfirmSelectedCertificate(context,settings);
   DateTime expiry;if(!DateTime.TryParse(settings.CertExpiry,out expiry)||expiry.Date<DateTime.Today)throw new SafeFailure("인증서 유효기간을 확인해 주세요.");
