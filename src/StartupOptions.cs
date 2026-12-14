@@ -7,15 +7,15 @@ internal sealed class StartupOptions:UserControl {
  internal StartupOptions(Settings settings,Action persist,Action<bool> changeRegistration,Func<string> describe,Action enableEarly=null){
   Size=new Size(552,235);Font=new Font("맑은 고딕",10);
   Controls.Add(new Label{Text="Windows 로그인 후 · 시작 시점과 동작을 각각 선택하세요",Left=0,Top=0,Width=540,Height=26,Font=new Font(Font,FontStyle.Bold)});
-  var enable=new Button{Text="자동 시작 켜기",Left=0,Top=32,Width=265,Height=34};enable.Click+=(o,e)=>Change(true,changeRegistration,describe);Controls.Add(enable);
-  var disable=new Button{Text="자동 시작 끄기",Left=278,Top=32,Width=265,Height=34};disable.Click+=(o,e)=>Change(false,changeRegistration,describe);Controls.Add(disable);
   if(enableEarly!=null){
    var early=new Button{Text="Edge 먼저 열기 · 10초 후 인증",Left=0,Top=32,Width=247,Height=34};
    Action refresh=()=>early.Text=manual.Checked?"도우미 바로 열기":"Edge 먼저 열기 · 10초 후 인증";
    manual.CheckedChanged+=(o,e)=>refresh();
    early.Click+=(o,e)=>Change(true,enabled=>enableEarly(),describe);Controls.Add(early);
-   enable.Text="10초 뒤 실행";enable.SetBounds(253,32,143,34);
-   disable.SetBounds(402,32,141,34);
+   var disable=new Button{Text="자동 시작 끄기",Left=278,Top=32,Width=265,Height=34};disable.Click+=(o,e)=>Change(false,changeRegistration,describe);Controls.Add(disable);
+  }else{
+   var enable=new Button{Text="자동 시작 켜기",Left=0,Top=32,Width=265,Height=34};enable.Click+=(o,e)=>Change(true,changeRegistration,describe);Controls.Add(enable);
+   var disable=new Button{Text="자동 시작 끄기",Left=278,Top=32,Width=265,Height=34};disable.Click+=(o,e)=>Change(false,changeRegistration,describe);Controls.Add(disable);
   }
   automatic.Text="업무포털 로그인·선택한 시스템 열기";automatic.SetBounds(0,78,543,28);Controls.Add(automatic);
   manual.Text="트레이에서 대기하고, 업무 시작은 직접 누르기";manual.SetBounds(0,110,543,28);Controls.Add(manual);

@@ -312,8 +312,8 @@ internal sealed class MainWindow:Form {
    try{
    var c=Autostart.Controller;
    if(c.IsEarly)return settings.AutoRunAtLogon?"자동 시작 켜짐 · Edge 먼저 열기 · 10초 이후 준비되면 인증":"자동 시작 켜짐 · 로그온 직후 트레이에서 대기";
-   if(c.NeedsDelayUpdate)return "이전 즉시 실행 등록 · 설정에서 시작 방식을 선택해 주세요.";
-   if(c.IsFast)return settings.AutoRunAtLogon?"자동 시작 켜짐 · 10초 뒤 도우미 실행 · Windows 준비 후 로그인":"자동 시작 켜짐 · 로그온 후 트레이에서 대기";
+   if(c.NeedsDelayUpdate)return "기존 자동 시작이 켜짐 · Edge 먼저 열기 설정을 눌러 전환해 주세요.";
+   if(c.IsFast)return c.IsEarly?(settings.AutoRunAtLogon?"자동 시작 켜짐 · Edge 먼저 열기 · 10초 후 인증":"자동 시작 켜짐 · 로그온 직후 트레이에서 대기"):"기존 자동 시작이 켜짐 · Edge 먼저 열기 설정을 눌러 전환해 주세요.";
    if(c.HasTask||StartupRegistration.HasEntry)return "확인이 필요한 시작 항목이 있어요. 자동 시작 설정을 확인하세요.";
    return "자동 시작 꺼짐 · 필요하면 설정에서 켜 주세요.";
    }catch(Exception){
@@ -642,7 +642,7 @@ internal static class Program {
     if(args.Contains("--run-legacy-once")){Portal.Report=msg=>Console.WriteLine(msg);Portal.Run(settings,args.Contains("--test"),false);return 0;}
     if(args.Contains("--restore-startup"))throw new SafeFailure("기존 Startup 방식으로 복원하는 기능은 제거했습니다. 자동 시작 켜기·끄기를 사용해 주세요.");
     if(args.Contains("--enable-fast-startup")||args.Contains("--uninstall-startup")){
-     var controller=Autostart.Controller;if(args.Contains("--enable-fast-startup"))controller.Enable();else controller.Remove();
+     var controller=Autostart.Controller;if(args.Contains("--enable-fast-startup"))controller.Enable(true);else controller.Remove();
      settings.StartAtLogon=Autostart.IsRegistered;
      settings.Save();
      AppState.Record(args.Contains("--enable-fast-startup")?"FAST_STARTUP_ENABLED_BY_USER":"STARTUP_REMOVED_BY_USER");
